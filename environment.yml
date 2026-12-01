@@ -1,0 +1,8 @@
+name: gmap-utils
+channels:
+  - defaults
+dependencies:
+  - python=3.14
+  - pip
+  - pip:
+      - -e .
