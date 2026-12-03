@@ -1,0 +1,212 @@
+"""Capture personal list snapshots and enrich the shared place store."""
+
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from .apify_details import fetch_place_details
+from .place_store import PlaceStore, file_lock, read_json, write_json
+from .selenium_list_crawler import ListItem, ListMetadata, fetch_list_urls
+
+
+def _valid_url(value: str | None) -> bool:
+    if not value:
+        return False
+    try:
+        url = urlsplit(value)
+        return url.scheme in {"http", "https"} and bool(url.hostname)
+    except ValueError:
+        return False
+
+
+def capture_list(
+    list_url: str,
+    *,
+    output: Path | None = None,
+    places_path: Path = Path("places.json"),
+    list_id: str | None = None,
+    headless: bool = False,
+) -> Path:
+    """Return the formal snapshot path or the preserved partial snapshot path."""
+    started = datetime.now(timezone.utc)
+    snapshot_id = list_id if list_id is not None else str(uuid4())
+    if output is None:
+        stamp = started.strftime("%Y%m%dT%H%M%S%fZ")
+        output = Path(f"list-{stamp}.json")
+    output = output.resolve()
+    if output.suffix != ".json" or output.name.endswith(".partial.json"):
+        raise ValueError("Choose a .json snapshot path without the .partial.json suffix.")
+    partial = output.with_name(f"{output.stem}.partial.json")
+    store = PlaceStore(places_path)
+    snapshot_paths = {output, partial, output.with_name(output.name + ".lock")}
+    store_paths = {store.path, store.path.with_name(store.path.name + ".lock")}
+    if snapshot_paths & store_paths:
+        raise ValueError("The snapshot and place store must use separate paths.")
+
+    with file_lock(output):
+        if output.exists() or partial.exists():
+            raise FileExistsError(f"Snapshot or partial output already exists: {output}")
+        store.register_list(snapshot_id, existing=list_id is not None)
+        snapshot = _capture(list_url, snapshot_id, started, store, partial, headless)
+        if snapshot["status"] != "completed":
+            return partial
+        try:
+            write_json(output, snapshot)
+        except OSError as error:
+            snapshot["issues"].append({"code": "EXPORT_FAILED", "message": str(error)})
+            snapshot["status"] = "partial" if snapshot["succeeded_count"] else "failed"
+            snapshot["completed"] = False
+            write_json(partial, snapshot)
+            return partial
+        partial.unlink()
+        return output
+
+
+def _capture(
+    list_url: str, list_id: str, started: datetime, store: PlaceStore,
+    partial: Path, headless: bool,
+) -> dict[str, Any]:
+    metadata = ListMetadata()
+    issues: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
+    succeeded = 0
+    failed = 0
+    snapshot: dict[str, Any] = {
+        "listId": list_id,
+        "sourceUrl": list_url,
+        "capturedAt": started.isoformat(),
+        "items": items,
+        "issues": issues,
+        "warnings": warnings,
+    }
+
+    def checkpoint(status: str) -> None:
+        expected = metadata.expected_count
+        discovered = succeeded + failed
+        snapshot.update(
+            status=status,
+            completed=status == "completed",
+            name=metadata.name,
+            expected_count=expected,
+            discovered_count=discovered,
+            succeeded_count=succeeded,
+            failed_count=failed,
+            pending_count=0,
+            end_reached=metadata.end_reached,
+            count_matches=None if expected is None else discovered == succeeded == expected,
+            all_urls_resolved=failed == 0,
+        )
+        if status != "completed":
+            write_json(partial, snapshot)
+
+    checkpoint("running")
+    terminal_status = None
+    try:
+        if _valid_url(list_url):
+            events = iter(fetch_list_urls(list_url, headless=headless))
+            try:
+                for event in events:
+                    if isinstance(event, ListMetadata):
+                        if (metadata.expected_count is not None
+                                and event.expected_count is not None
+                                and metadata.expected_count != event.expected_count
+                                and not any(issue["code"] == "LIST_CHANGED" for issue in issues)):
+                            issues.append({
+                                "code": "LIST_CHANGED",
+                                "message": "The reported list count changed during capture.",
+                            })
+                        metadata = event
+                        for issue in event.issues:
+                            entry = {"code": issue.code, "message": issue.message}
+                            if entry not in issues:
+                                issues.append(entry)
+                        for warning in event.warnings:
+                            entry = {"message": warning}
+                            if entry not in warnings:
+                                warnings.append(entry)
+                    elif isinstance(event, ListItem):
+                        position = succeeded + failed + 1
+                        if event.url is not None and _valid_url(event.url):
+                            place_id = store.remember(event.url)
+                            items.append({
+                                "listId": list_id,
+                                "position": position,
+                                "googleMapsUrl": event.url,
+                                "note": event.note,
+                                "placeId": place_id,
+                            })
+                            succeeded += 1
+                            if event.note is None or event.note_warning:
+                                warnings.append({
+                                    "position": position,
+                                    "message": event.note_warning or "Note was unavailable.",
+                                })
+                        else:
+                            failed += 1
+                            issues.append({
+                                "code": "ITEM_URL_FAILED",
+                                "position": position,
+                                "message": event.error or "Place URL was unavailable.",
+                            })
+                    else:
+                        raise TypeError(f"Unexpected Selenium event: {type(event).__name__}")
+                    checkpoint("running")
+            finally:
+                close = getattr(events, "close", None)
+                if close is not None:
+                    close()
+        else:
+            issues.append({"code": "LIST_UNAVAILABLE", "message": "Invalid list URL."})
+    except KeyboardInterrupt:
+        terminal_status = "interrupted"
+        issues.append({"code": "USER_INTERRUPTED", "message": "Capture interrupted."})
+    except OSError as error:
+        issues.append({"code": "EXPORT_FAILED", "message": str(error)})
+    except Exception as error:
+        issues.append({"code": "BROWSER_ERROR", "message": str(error)})
+
+    if metadata.name is None:
+        warnings.append({"message": "List name was unavailable."})
+    if not metadata.end_reached:
+        issues.append({"code": "LOAD_INCOMPLETE", "message": "List end was not confirmed."})
+    expected = metadata.expected_count
+    if expected is None:
+        issues.append({"code": "TOTAL_UNAVAILABLE", "message": "List total was unavailable."})
+    elif expected != succeeded or failed:
+        issues.append({"code": "COUNT_MISMATCH", "message": "List counts do not match."})
+
+    if terminal_status is None:
+        terminal_status = "partial" if succeeded else "failed"
+        if not issues:
+            terminal_status = "completed"
+    checkpoint(terminal_status)
+    return snapshot
+
+
+def enrich_snapshot(
+    path: Path, *, places_path: Path = Path("places.json"),
+    max_reviews: int = 100, language: str = "en",
+) -> dict[str, Any]:
+    """Enrich each distinct URL using its local request as the association."""
+    snapshot = read_json(path)
+    if snapshot.get("status") != "completed" or snapshot.get("completed") is not True:
+        raise ValueError("Apify enrichment requires a completed snapshot.")
+    store = PlaceStore(places_path)
+    if store.path == path.resolve():
+        raise ValueError("The snapshot and place store must use separate paths.")
+
+    urls = dict.fromkeys(item["googleMapsUrl"] for item in snapshot["items"])
+    errors = []
+    succeeded = 0
+    for url in urls:
+        try:
+            records = fetch_place_details([url], max_reviews=max_reviews, language=language)
+            store.save_details(url, records)
+        except Exception as error:
+            errors.append({"googleMapsUrl": url, "message": str(error)})
+        else:
+            succeeded += 1
+    return {"succeeded": succeeded, "failed": len(errors), "errors": errors}

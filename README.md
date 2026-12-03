@@ -70,3 +70,28 @@ as JSON in their cells. The CSV uses UTF-8 with a BOM for Excel compatibility.
 The example also loads `APIFY_TOKEN` from the project's root `.env` file,
 regardless of the working directory. Existing environment variables take priority.
 Use `APIFY_TOKEN=your-apify-token` in `.env`, which is ignored by Git.
+
+## Personal List Crawler
+
+Fill in [`fetch_list_urls()`](src/gmap_utils/selenium_list_crawler.py) with the
+Selenium browser operations. Yield a `ListItem` per discovered position after
+browser retries, and `ListMetadata` updates with the final observed count and
+end-of-list result. Streaming these events lets each resolved item be saved
+before the next browser operation.
+
+```sh
+python main.py capture "PUBLIC_LIST_URL" -o list-first.json
+python main.py capture "PUBLIC_LIST_URL" --list-id "LIST_ID_FROM_FIRST_SNAPSHOT" -o list-next.json
+python main.py enrich list-next.json --language zh-TW
+```
+
+Capture defaults to a visible browser and supports `--headless`. An incomplete
+capture leaves a `.partial.json` with its progress and issues. Use a fresh output
+path for each run. Both commands use the same `places.json` in the working
+directory by default. Pass `--places PATH` to both commands to use another store.
+
+Enrichment uses `APIFY_TOKEN` and emits a JSON report of successes and failures.
+It leaves the source snapshot intact. Each place entry in the shared store
+keeps the observed URLs in `urls`, an optional `placeId`, and the most recent
+detail payload according to Apify's `scrapedAt`. A detail payload without a
+usable timestamp does not replace one with a known timestamp.

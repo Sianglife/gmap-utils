@@ -1,10 +1,54 @@
-"""Entry point for the Personal List Crawler."""
+"""Command-line entry point for the Personal List Crawler."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from gmap_utils.personal_list_crawler import capture_list, enrich_snapshot
+from gmap_utils.place_store import read_json
 
 
-def main() -> None:
-    """Run Selenium list crawling, Apify detail fetching, and MongoDB export."""
-    raise NotImplementedError("The Personal List Crawler workflow is not implemented yet.")
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    capture = commands.add_parser("capture", help="Capture a public Google Maps list")
+    capture.add_argument("list_url")
+    capture.add_argument("-o", "--output", type=Path)
+    capture.add_argument("--list-id", help="Update a previously imported list")
+    capture.add_argument("--headless", action="store_true")
+
+    enrich = commands.add_parser("enrich", help="Fetch Apify details for a completed snapshot")
+    enrich.add_argument("snapshot", type=Path)
+    enrich.add_argument("--max-reviews", type=int, default=100)
+    enrich.add_argument("--language", default="en")
+    for command in (capture, enrich):
+        command.add_argument("--places", type=Path, default=Path("places.json"))
+
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "capture":
+            path = capture_list(
+                args.list_url, output=args.output, places_path=args.places,
+                list_id=args.list_id, headless=args.headless,
+            )
+            snapshot = read_json(path)
+            print(f"{snapshot['status']}: {path}")
+            if snapshot["status"] == "interrupted":
+                return 130
+            return 0 if snapshot["completed"] else 1
+        report = enrich_snapshot(
+            args.snapshot, places_path=args.places,
+            max_reviews=args.max_reviews, language=args.language,
+        )
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 1 if report["failed"] else 0
+    except (OSError, ValueError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
