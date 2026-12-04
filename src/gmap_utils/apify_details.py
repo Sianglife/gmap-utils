@@ -1,10 +1,19 @@
 """Fetch Google Maps place details and comments through Apify."""
 
 import os
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
 from apify_client import ApifyClient
+
+
+class ObservedRecords(list):
+    """A list with source observation metadata; raw actor records stay unchanged."""
+
+    def __init__(self, records, fetched_at):
+        super().__init__(records)
+        self.fetched_at = fetched_at
 
 
 def fetch_place_details(
@@ -77,4 +86,10 @@ def fetch_place_details(
 
     if not dataset_id:
         raise RuntimeError("Apify place details run returned no default dataset ID.")
-    return list(client.dataset(dataset_id).iterate_items())
+    finished = run.get("finishedAt") if isinstance(run, dict) else getattr(run, "finished_at", None)
+    if isinstance(finished, datetime):
+        finished = finished.isoformat()
+    return ObservedRecords(
+        client.dataset(dataset_id).iterate_items(),
+        finished or datetime.now(timezone.utc).isoformat(),
+    )

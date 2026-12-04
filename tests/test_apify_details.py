@@ -59,6 +59,15 @@ class FetchPlaceDetailsTests(unittest.TestCase):
         self.assertEqual(fetch_place_details([self.url], token="token"), [])
         self.client.dataset.assert_called_once_with("dataset-1")
 
+    def test_run_finished_time_is_provenance_without_changing_raw_records(self):
+        self.client.actor.return_value.call.return_value['finishedAt'] = '2026-12-04T00:00:00Z'
+        raw = {'reviews': [{'reviewId': 'one', 'publishedAtDate': '2020-01-01'}]}
+        self.client.dataset.return_value.iterate_items.return_value = iter([raw])
+        result = fetch_place_details([self.url], token='token')
+        self.assertEqual(result, [raw])
+        self.assertEqual(result.fetched_at, '2026-12-04T00:00:00Z')
+        self.assertNotIn('fetchedAt', raw)
+
     def test_empty_input_does_not_start_run(self):
         self.assertEqual(fetch_place_details([]), [])
         self.client_class.assert_not_called()
