@@ -19,6 +19,9 @@ BAD = "https://www.google.com/maps/place/ambiguous"
 
 class PersonalListCrawlerTests(unittest.TestCase):
     def setUp(self):
+        dotenv_patcher = patch("main.load_dotenv")
+        dotenv_patcher.start()
+        self.addCleanup(dotenv_patcher.stop)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.folder = Path(temporary.name)

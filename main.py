@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 from gmap_utils.personal_list_crawler import capture_list, enrich_snapshot
 from gmap_utils.place_store import read_json
 
@@ -31,6 +33,11 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     try:
+        load_dotenv(
+            Path(__file__).resolve().with_name(".env"),
+            encoding="utf-8-sig",
+            override=False,
+        )
         if args.command == "capture":
             path = capture_list(
                 args.list_url, output=args.output, places_path=args.places,

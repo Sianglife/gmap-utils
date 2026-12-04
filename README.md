@@ -252,5 +252,6 @@ keeps the observed URLs in `urls`, an optional `placeId`, and the most recent
 detail payload according to Apify's `scrapedAt`. A detail payload without a
 usable timestamp does not replace one with a known timestamp.
 
-The CLI reads `APIFY_TOKEN` from the process environment. Automatic loading of
-the root `.env` is currently limited to `examples/apify_details.py`.
+The CLI and `examples/apify_details.py` automatically load the project's root
+`.env`, regardless of the working directory. Existing process environment
+variables take priority. UTF-8 files with or without a BOM are supported.
