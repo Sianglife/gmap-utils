@@ -199,22 +199,25 @@ checks that a place gets at most two attempts, then yields an error while the
 next place is still processed. It also covers successful retry and wait timeout
 cases. These are mock tests, not live Google Maps observations.
 
-### Retaining the list and reloading only when needed
+### Reloading the list between places and before retries
 
-After reading a place URL, the crawler reacquires the list panel and rows. If
-the panel is visible and contains visible, enabled rows, it proceeds without
-reopening the list. A visible list reporting zero places is also usable.
-Hidden, missing, stale, or otherwise unusable lists are reopened with
-`driver.get(list_url)`, after which the crawler scrolls to the needed position.
+After processing each place, the crawler reopens the source list with
+`driver.get(list_url)` before processing the next place, then scrolls to the
+needed position. The second attempt for the same place also starts by reloading
+the list. It does not navigate browser history or use a separate details tab.
 
-The normal path retains the existing rows and scroll position and scrolls
-`scroll_panel` only when more rows are needed. It does not navigate browser
-history or use a separate details tab. An actual click can still be intercepted
-even when a row is visible and enabled; per-place retry handles that case.
+Reloading is intended to reduce the risk of capturing an incorrect or duplicate
+URL before navigation has completed, or while Maps is still transitioning
+between two places. This is a precaution, not a guarantee that the captured URL
+identifies the intended place; stronger place-identity validation remains
+deferred. An actual click can still be intercepted even when a row is visible
+and enabled; per-place retry handles that case.
 
-The final check follows the same reuse/reload rule. Totals are the values
-observed in the UI; whether Maps refreshes them while keeping the list open
-still requires live validation. No unconditional final reload is performed.
+After at least one place has been processed, the final completeness check also
+reloads the list before reading its total and checking the rows. For an empty
+list, the crawler may reuse the visible list without forcing a reload. Totals
+are the values observed in the UI; the checks do not guarantee that the source
+remained unchanged throughout the crawl.
 
 ### List-change reporting and remaining duplicate issues
 
