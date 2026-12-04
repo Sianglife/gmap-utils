@@ -28,6 +28,7 @@ def main() -> int:
 
     name = None
     expected_count = None
+    total_unavailable = False
     end_reached = False
     actual_count = 0
     errors = []
@@ -40,8 +41,8 @@ def main() -> int:
                         if event.name is not None:
                             name = event.name
                         end_reached = event.end_reached
-                        if event.expected_count is not None:
-                            expected_count = event.expected_count
+                        expected_count = event.expected_count
+                        total_unavailable = total_unavailable or expected_count is None
                         errors.extend(f"{issue.code}: {issue.message}" for issue in event.issues)
                         for warning in event.warnings:
                             if warning not in warnings:
@@ -55,9 +56,9 @@ def main() -> int:
     except Exception as exc:
         errors.append(f"{type(exc).__name__}: {exc}")
 
-    if expected_count is None:
+    if total_unavailable or expected_count is None:
         errors.append("TOTAL_UNAVAILABLE: 無法取得預期數量")
-    elif actual_count != expected_count:
+    if expected_count is not None and actual_count != expected_count:
         errors.append(
             f"COUNT_MISMATCH: 預期 {expected_count} 筆，實際寫入 {actual_count} 筆"
         )

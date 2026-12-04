@@ -117,6 +117,9 @@ Unknown totals, mismatched counts, unconfirmed loading, and failed place URLs
 leave the snapshot incomplete. The snapshot contains the issues and counts;
 the CLI prints its status and path and exits with a nonzero status when
 incomplete (130 when interrupted).
+Any metadata event with an unavailable total records `TOTAL_UNAVAILABLE` in
+both JSON capture and the TXT example, even if a later total becomes available
+and matches. Crawling continues and preserves the URLs already collected.
 
 List-name extraction gets up to two attempts and records failures as warnings.
 Personal place notes are outside the capture scope. The existing `note` and
@@ -140,8 +143,10 @@ Results already written are retained if crawling fails. This TXT output does not
 
 ### Current limitations and validation
 
-- If the total remains unavailable after scanning, completeness cannot be
-  verified even when scrolling finds no additional rows.
+- If any observed total is unavailable, completeness cannot be verified even
+  when scrolling finds no additional rows or a later total matches.
+- Total parsing for thousands separators such as `1,234` remains an observation
+  issue in [the decision log](spec/decisions.md); the parser is unchanged.
 - The detail wait only requires a visible matching container. It does not
   verify the loaded place's identity or enforce stricter place-URL checks.
 - The adapter and its consumers can still report duplicate `LOAD_INCOMPLETE`

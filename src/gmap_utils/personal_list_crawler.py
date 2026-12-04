@@ -83,6 +83,10 @@ def _capture(
         "warnings": warnings,
     }
 
+    def record_unknown_total() -> None:
+        if not any(issue["code"] == "TOTAL_UNAVAILABLE" for issue in issues):
+            issues.append({"code": "TOTAL_UNAVAILABLE", "message": "List total was unavailable."})
+
     def checkpoint(status: str) -> None:
         expected = metadata.expected_count
         discovered = succeeded + failed
@@ -112,6 +116,8 @@ def _capture(
                     if isinstance(event, ListMetadata):
                         previous_count = metadata.expected_count
                         metadata = event
+                        if event.expected_count is None:
+                            record_unknown_total()
                         for issue in event.issues:
                             entry = {"code": issue.code, "message": issue.message}
                             if issue.code == "LIST_CHANGED":
@@ -183,7 +189,7 @@ def _capture(
         issues.append({"code": "LOAD_INCOMPLETE", "message": "List end was not confirmed."})
     expected = metadata.expected_count
     if expected is None:
-        issues.append({"code": "TOTAL_UNAVAILABLE", "message": "List total was unavailable."})
+        record_unknown_total()
     elif expected != succeeded or failed:
         issues.append({"code": "COUNT_MISMATCH", "message": "List counts do not match."})
 

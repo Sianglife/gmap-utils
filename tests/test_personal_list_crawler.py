@@ -244,6 +244,31 @@ class PersonalListCrawlerTests(unittest.TestCase):
         changed = [issue for issue in issues if issue["code"] == "LIST_CHANGED"]
         self.assertEqual(changed, [{"code": "LIST_CHANGED", "message": message}])
 
+    def test_any_unknown_total_prevents_completion_even_if_it_recovers(self):
+        for index, counts in enumerate(((2, None), (None, 2), (2, None, 2), (None, None))):
+            with self.subTest(counts=counts):
+                self.adapter.return_value = iter([
+                    ListMetadata(name="Favorites", expected_count=counts[0]),
+                    ListItem(OLD),
+                    ListItem(NEW),
+                    *(ListMetadata(name="Favorites", expected_count=count,
+                                   end_reached=position == len(counts) - 1)
+                      for position, count in enumerate(counts[1:], 1)),
+                ])
+                output = self.folder / f"unknown-{index}.json"
+                result = capture_list(LIST, output=output, places_path=self.places)
+                snapshot = read_json(result)
+                self.assertEqual(result, output.with_suffix(".partial.json"))
+                self.assertFalse(output.exists())
+                self.assertEqual(snapshot["status"], "partial")
+                self.assertFalse(snapshot["completed"])
+                self.assertEqual(snapshot["succeeded_count"], 2)
+                self.assertEqual(snapshot["expected_count"], counts[-1])
+                self.assertEqual(
+                    [issue["code"] for issue in snapshot["issues"]],
+                    ["TOTAL_UNAVAILABLE"],
+                )
+
     def test_list_changed_fallback_uses_detailed_message(self):
         self.adapter.return_value = iter([
             ListMetadata(expected_count=44),

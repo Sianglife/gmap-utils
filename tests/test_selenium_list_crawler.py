@@ -330,7 +330,7 @@ class SeleniumListCrawlerTests(unittest.TestCase):
                 self.assertFalse(events[-1].issues)
                 self.assertGreaterEqual(driver.operation_counts["scroll"], 2)
 
-    def test_unknown_initial_total_can_be_verified_by_final_total(self):
+    def test_unknown_initial_total_still_reports_final_count_and_list_end(self):
         events, clicked, _ = self.crawl(2, initial_total=None, final_total=2)
         self.assertEqual(clicked, [0, 1])
         self.assertIsNone(events[0].expected_count)
