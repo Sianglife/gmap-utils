@@ -1,7 +1,13 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from selenium.common.exceptions import TimeoutException
+from selenium.common.exceptions import (
+    ElementClickInterceptedException,
+    ElementNotInteractableException,
+    StaleElementReferenceException,
+    TimeoutException,
+)
+from selenium.webdriver.remote.webelement import WebElement
 
 from gmap_utils.selenium_list_crawler import ListItem, ListMetadata, fetch_list_urls
 
@@ -18,27 +24,48 @@ class ImmediateWait:
 
 
 class SeleniumListCrawlerTests(unittest.TestCase):
-    def crawl(self, maximum, *, final_total=44):
+    def crawl(
+        self, maximum, *, initial_total=44, final_total=None,
+        keep_list_usable=True, click_failures=None, disabled_rows=(),
+        detail_timeouts=(),
+    ):
+        if final_total is None:
+            final_total = initial_total
+        failures = {index: list(errors) for index, errors in (click_failures or {}).items()}
         driver = Mock()
         panel = Mock()
+        detail_panel = Mock()
         scroll_panel = Mock()
-        panel.is_displayed.return_value = True
+        initialized = False
+        list_visible = False
+        current_index = None
+        panel.is_displayed.side_effect = lambda: list_visible
+        detail_panel.is_displayed.return_value = True
         scroll_panel.is_displayed.return_value = True
-        loaded = 20
+        loaded = min(20, maximum)
         total_reads = 0
         clicked = []
 
         def get(url):
-            nonlocal loaded
-            loaded = 20
+            nonlocal loaded, initialized, list_visible
+            initialized = True
+            list_visible = True
+            loaded = min(20, maximum)
             driver.current_url = url
 
         def row(index):
-            element = Mock()
+            element = Mock(spec=WebElement)
+            element.is_displayed.side_effect = lambda: list_visible
+            element.is_enabled.return_value = index not in disabled_rows
 
             def click():
+                nonlocal list_visible, current_index
                 clicked.append(index)
+                if failures.get(index):
+                    raise failures[index].pop(0)
+                current_index = index
                 driver.current_url = f"https://example.com/place/{index}"
+                list_visible = keep_list_usable
 
             element.click.side_effect = click
             return element
@@ -46,7 +73,7 @@ class SeleniumListCrawlerTests(unittest.TestCase):
         def find_elements(by, selector):
             nonlocal total_reads
             if selector == ".wuvLZe h2":
-                total = 44 if total_reads == 0 else final_total
+                total = initial_total if total_reads == 0 else final_total
                 total_reads += 1
                 return [Mock(text=f"Owner\u00b7{total} places\u00b7shared")]
             return [row(index) for index in range(loaded)]
@@ -60,29 +87,50 @@ class SeleniumListCrawlerTests(unittest.TestCase):
                 return driver.current_url
 
         driver.get.side_effect = get
-        driver.find_element.side_effect = lambda by, selector: (
-            scroll_panel if ".ecceSd" in selector else panel
-        )
+
+        def find_element(by, selector):
+            if ".ecceSd" in selector:
+                return scroll_panel
+            if selector == ".m6QErb.DxyBCb.kA9KIf.dS8AEf.XiKgde":
+                if current_index in detail_timeouts:
+                    raise TimeoutException("detail did not load")
+                return detail_panel
+            return panel
+
+        driver.find_element.side_effect = find_element
+        driver.find_elements.side_effect = lambda by, selector: [panel] if initialized else []
         driver.execute_script.side_effect = execute_script
         panel.find_elements.side_effect = find_elements
         with (
-            patch("selenium.webdriver.Chrome", return_value=driver),
+            patch("selenium.webdriver.Chrome", return_value=driver) as chrome,
             patch("selenium.webdriver.support.ui.WebDriverWait", ImmediateWait),
         ):
             events = list(fetch_list_urls("https://example.com/list"))
+        options = chrome.call_args.kwargs["options"]
+        self.assertIn("--force-device-scale-factor=0.25", options.arguments)
+        self.assertNotIn("--headless", options.arguments)
         driver.quit.assert_called_once()
-        return events, clicked
+        return events, clicked, driver
 
-    def test_scrolls_panel_to_capture_all_44_places_after_each_reload(self):
-        events, clicked = self.crawl(44)
+    def test_scrolls_panel_to_capture_all_44_places_without_reloading_usable_list(self):
+        events, clicked, driver = self.crawl(44)
         self.assertEqual(clicked, list(range(44)))
         self.assertEqual(sum(isinstance(event, ListItem) for event in events), 44)
         self.assertIsInstance(events[-1], ListMetadata)
         self.assertTrue(events[-1].end_reached)
         self.assertFalse(events[-1].issues)
+        driver.get.assert_called_once_with("https://example.com/list")
+        scrolls = [call for call in driver.execute_script.call_args_list if len(call.args) > 1]
+        self.assertEqual(len(scrolls), 2)
+
+    def test_reloads_when_list_is_unusable_and_restores_rows(self):
+        events, clicked, driver = self.crawl(44, keep_list_usable=False)
+        self.assertEqual(clicked, list(range(44)))
+        self.assertTrue(events[-1].end_reached)
+        self.assertEqual(driver.get.call_count, 45)
 
     def test_stalled_scroll_preserves_results_and_reports_incomplete(self):
-        events, clicked = self.crawl(20)
+        events, clicked, _ = self.crawl(20)
         self.assertEqual(clicked, list(range(20)))
         self.assertFalse(events[-1].end_reached)
         self.assertIn("LOAD_INCOMPLETE", {issue.code for issue in events[-1].issues})
@@ -90,7 +138,7 @@ class SeleniumListCrawlerTests(unittest.TestCase):
     def test_changed_total_reports_initial_and_final_counts_without_losing_urls(self):
         for final_total in (45, 43, 0):
             with self.subTest(final_total=final_total):
-                events, clicked = self.crawl(44, final_total=final_total)
+                events, clicked, _ = self.crawl(44, final_total=final_total)
                 self.assertEqual(clicked, list(range(44)))
                 final = events[-1]
                 self.assertEqual(final.expected_count, final_total)
@@ -98,3 +146,48 @@ class SeleniumListCrawlerTests(unittest.TestCase):
                 issue = next(issue for issue in final.issues if issue.code == "LIST_CHANGED")
                 self.assertIn("44", issue.message)
                 self.assertIn(str(final_total), issue.message)
+
+    def test_click_failure_twice_reports_error_and_continues(self):
+        for exception in (ElementClickInterceptedException, StaleElementReferenceException,
+                          ElementNotInteractableException):
+            with self.subTest(exception=exception.__name__):
+                events, clicked, driver = self.crawl(
+                    2, initial_total=2,
+                    click_failures={0: [exception("first"), exception("second")]},
+                )
+                self.assertEqual(clicked, [0, 0, 1])
+                items = [event for event in events if isinstance(event, ListItem)]
+                self.assertIsNone(items[0].url)
+                self.assertIn(exception.__name__, items[0].error)
+                self.assertEqual(items[1].url, "https://example.com/place/1")
+                driver.get.assert_called_once()
+
+    def test_click_retry_can_succeed(self):
+        events, clicked, _ = self.crawl(
+            2, initial_total=2,
+            click_failures={0: [ElementClickInterceptedException("temporary overlay")]},
+        )
+        self.assertEqual(clicked, [0, 0, 1])
+        items = [event for event in events if isinstance(event, ListItem)]
+        self.assertEqual(len(items), 2)
+        self.assertTrue(all(item.url and item.error is None for item in items))
+
+    def test_disabled_row_times_out_then_continues(self):
+        events, clicked, _ = self.crawl(2, initial_total=2, disabled_rows=(0,))
+        self.assertEqual(clicked, [1])
+        items = [event for event in events if isinstance(event, ListItem)]
+        self.assertIn("TimeoutException", items[0].error)
+        self.assertEqual(items[1].url, "https://example.com/place/1")
+
+    def test_detail_timeout_twice_reports_error_and_continues(self):
+        events, clicked, _ = self.crawl(2, initial_total=2, detail_timeouts=(0,))
+        self.assertEqual(clicked, [0, 0, 1])
+        items = [event for event in events if isinstance(event, ListItem)]
+        self.assertIn("TimeoutException", items[0].error)
+        self.assertEqual(items[1].url, "https://example.com/place/1")
+
+    def test_verified_empty_list(self):
+        events, clicked, driver = self.crawl(0, initial_total=0)
+        self.assertEqual(clicked, [])
+        self.assertTrue(events[-1].end_reached)
+        driver.get.assert_called_once()

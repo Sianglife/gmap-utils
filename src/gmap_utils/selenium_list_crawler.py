@@ -31,7 +31,12 @@ def fetch_list_urls(
     list_url: str, *, headless: bool = False
 ) -> Iterator[ListMetadata | ListItem]:
     from selenium import webdriver
-    from selenium.common.exceptions import TimeoutException
+    from selenium.common.exceptions import (
+        ElementClickInterceptedException,
+        ElementNotInteractableException,
+        StaleElementReferenceException,
+        TimeoutException,
+    )
     from selenium.webdriver.common.by import By
     from selenium.webdriver.support import expected_conditions as EC
     from selenium.webdriver.support.ui import WebDriverWait
@@ -43,15 +48,33 @@ def fetch_list_urls(
     ROW = (By.CSS_SELECTOR, ".SMP2wb.fHEb6e")
 
     options = webdriver.ChromeOptions()
+    options.add_argument("--force-device-scale-factor=0.25")
     if headless:
         options.add_argument("--headless")
     driver = webdriver.Chrome(options=options)
     wait = WebDriverWait(driver, 10)
 
+    def usable_list_panel(_):
+        for panel in driver.find_elements(*LIST_PANEL):
+            try:
+                if not panel.is_displayed():
+                    continue
+                rows = panel.find_elements(*ROW)
+                if any(row.is_displayed() and row.is_enabled() for row in rows):
+                    return panel
+                if not rows and read_total(panel) == 0:
+                    return panel
+            except StaleElementReferenceException:
+                continue
+        return False
+
     def return_to_list():
-        # 短清單先用重新開啟的方式，方便測試並重抓 DOM 元素。
-        driver.get(list_url)
-        return wait.until(EC.visibility_of_element_located(LIST_PANEL))
+        # 清單仍可操作就沿用；無法使用時才重新載入。
+        panel = usable_list_panel(driver)
+        if not panel:
+            driver.get(list_url)
+            panel = wait.until(usable_list_panel)
+        return panel
 
     def read_total(panel):
         # 擷取第一個「·」後的第一個整數，容許前後有空格。
@@ -107,14 +130,27 @@ def fetch_list_urls(
                     break
 
                 list_page_url = driver.current_url
-                rows[index].click()
-
+                stage = "點擊地點"
                 try:
+                    row = wait.until(EC.element_to_be_clickable(rows[index]))
+                    row.click()
+                    stage = "地點詳情或 URL 載入"
                     wait.until(EC.visibility_of_element_located(DETAIL_PANEL))
                     wait.until(EC.url_changes(list_page_url))
-                except TimeoutException:
+                except (
+                    ElementClickInterceptedException,
+                    ElementNotInteractableException,
+                    StaleElementReferenceException,
+                    TimeoutException,
+                ) as error:
                     if attempt == 1:
-                        yield ListItem(url=None, error="地點詳情或 URL 載入逾時")
+                        yield ListItem(
+                            url=None,
+                            error=(
+                                f"第 {index + 1} 個地點{stage}失敗（已嘗試 2 次）："
+                                f"{type(error).__name__}: {error.msg}"
+                            ),
+                        )
                     continue
 
                 url = driver.execute_script("return window.location.href")

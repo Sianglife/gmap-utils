@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from gmap_utils.personal_list_crawler import capture_list, enrich_snapshot
 from gmap_utils.place_store import PlaceStore, read_json, write_json
-from gmap_utils.selenium_list_crawler import ListItem, ListMetadata
+from gmap_utils.selenium_list_crawler import CrawlIssue, ListItem, ListMetadata
 from main import main
 
 LIST = "https://maps.app.goo.gl/example"
@@ -223,3 +223,33 @@ class PersonalListCrawlerTests(unittest.TestCase):
                 snapshot = read_json(result)
                 self.assertFalse(snapshot["completed"])
                 self.assertIn(issue_code, {issue["code"] for issue in snapshot["issues"]})
+
+    def test_list_changed_keeps_only_detailed_issue(self):
+        message = "清單總數於執行期間改變：開始 44 筆，結束 45 筆"
+        self.adapter.return_value = iter([
+            ListMetadata(expected_count=44),
+            ListItem(OLD),
+            ListMetadata(expected_count=45, issues=(CrawlIssue("LIST_CHANGED", message),)),
+        ])
+        result = capture_list(
+            LIST, output=self.folder / "changed-detail.json", places_path=self.places,
+        )
+        issues = read_json(result)["issues"]
+        changed = [issue for issue in issues if issue["code"] == "LIST_CHANGED"]
+        self.assertEqual(changed, [{"code": "LIST_CHANGED", "message": message}])
+
+    def test_list_changed_fallback_uses_detailed_message(self):
+        self.adapter.return_value = iter([
+            ListMetadata(expected_count=44),
+            ListItem(OLD),
+            ListMetadata(expected_count=45),
+        ])
+        result = capture_list(
+            LIST, output=self.folder / "changed-fallback.json", places_path=self.places,
+        )
+        changed = [issue for issue in read_json(result)["issues"]
+                   if issue["code"] == "LIST_CHANGED"]
+        self.assertEqual(changed, [{
+            "code": "LIST_CHANGED",
+            "message": "清單總數於執行期間改變：開始 44 筆，結束 45 筆",
+        }])

@@ -24,7 +24,9 @@ Verify the installation:
 python -c "import gmap_utils, selenium; print(selenium.__version__)"
 ```
 
-The Python package is in `src/gmap_utils/`. Project planning is in `spec/plan.md`.
+The Python package is in `src/gmap_utils/`. Current decisions and pending work
+are in [`spec/decisions.md`](spec/decisions.md); `spec/plan.md` is the original
+planning background.
 
 ## Fetch place details
 
@@ -73,11 +75,22 @@ Use `APIFY_TOKEN=your-apify-token` in `.env`, which is ignored by Git.
 
 ## Personal List Crawler
 
-Fill in [`fetch_list_urls()`](src/gmap_utils/selenium_list_crawler.py) with the
-Selenium browser operations. Yield a `ListItem` per discovered position after
-browser retries, and `ListMetadata` updates with the final observed count and
-end-of-list result. Streaming these events lets each resolved item be saved
-before the next browser operation.
+[`fetch_list_urls()`](src/gmap_utils/selenium_list_crawler.py) opens a public
+Google Maps list, clicks its places, and yields their browser URLs as `ListItem`
+events. When the available rows run out before the reported total is reached,
+it scrolls the list's `scroll_panel` and waits for more rows. Two consecutive
+waits without additional rows stop loading and report `LOAD_INCOMPLETE`.
+`ListMetadata` events report the observed count and completeness; a change
+between the initial and final totals reports `LIST_CHANGED`.
+Chrome starts with `--force-device-scale-factor=0.25`. The crawler reuses the
+list while it has visible, enabled rows (or is a verified empty list), and
+reloads it only when that list is unavailable. Click and detail/URL wait
+failures get at most two attempts per place; an exhausted place yields an error
+and processing continues with the next position.
+
+`capture` consumes these events, saves progress to a JSON snapshot, and
+registers the place URLs in the shared store. `enrich` reads a completed JSON
+snapshot and fetches place details into that store. Capture does not call Apify.
 
 ```sh
 python main.py capture "PUBLIC_LIST_URL" -o list-first.json
@@ -91,6 +104,112 @@ Capture defaults to a visible browser and supports `--headless`. An incomplete
 capture leaves a `.partial.json` with its progress and issues. Use a fresh output
 path for each run. Both commands use the same `places.json` in the working
 directory by default. Pass `--places PATH` to both commands to use another store.
+
+Capture writes a formal JSON snapshot only after completeness checks pass.
+Unknown totals, mismatched counts, unconfirmed loading, and failed place URLs
+leave the snapshot incomplete. The snapshot contains the issues and counts;
+the CLI prints its status and path and exits with a nonzero status when
+incomplete (130 when interrupted).
+
+List-name extraction is pending manual implementation by the user; the current
+crawler leaves `name` null. Personal place notes are outside the capture scope.
+The existing `note` field is currently null, and the snapshot layer still emits
+legacy note-unavailable warnings; removing those warnings is pending.
+
+### URL text-file example
+
+```sh
+python examples/fetch_list_urls.py "PUBLIC_LIST_URL"
+python examples/fetch_list_urls.py "PUBLIC_LIST_URL" --output examples/my-list.txt
+```
+
+The example uses a visible browser by default. It writes one URL per line to
+`examples/list_urls.txt`, beside the script regardless of the working directory,
+and overwrites that file on each run. `--output` overrides the path; relative
+overrides are resolved from the working directory. At the end it prints the
+expected count, the number of URLs written, and the errors. Results already
+written are retained if crawling fails. This TXT output does not update
+`places.json` and is not an input to `enrich`; use `main.py capture` for that flow.
+
+### Current limitations and validation
+
+- If the total cannot be read initially, capture only attempts the initially
+  available rows and reports incomplete results.
+- Place-detail readiness and stricter place-URL checks are deferred for later
+  issue observation. They have not been strengthened in this revision.
+- The adapter and its consumers can still report duplicate `LOAD_INCOMPLETE`
+  issues. `LIST_CHANGED` now keeps only the detailed count-change message.
+
+The automated suite uses mocked browsers and Apify clients. Its passing results
+do not establish live Google Maps behavior. Browser acceptance testing should
+use a visible browser so the user can observe the operations.
+
+### Click failure: what was reproduced
+
+Before the retry fix, the review used an ad-hoc, offline fault-injection check,
+not a live browser:
+
+1. Mock the Selenium driver and provide a list with two rows and a total of two.
+2. Make the first row's `click()` raise
+   `ElementClickInterceptedException("overlay")` deliberately.
+3. Run the then-current `fetch_list_urls()` through `capture_list()` with temporary
+   snapshot and place-store paths; record which rows are clicked.
+4. Observe that only the first row is attempted. Its exception escapes the
+   adapter because `click()` is outside the per-place `try` block. The snapshot
+   layer catches it as `BROWSER_ERROR`, also reports `LOAD_INCOMPLETE` and
+   `COUNT_MISMATCH`, and saves a failed partial snapshot with zero successes.
+
+This established the old control flow when that exception occurred. It did not
+establish that Google Maps actually displayed an overlay. The automated suite
+now injects intercepted, non-interactable, and stale-element click failures and
+checks that a place gets at most two attempts, then yields an error while the
+next place is still processed. It also covers successful retry and wait timeout
+cases. These are mock tests, not live Google Maps observations.
+
+### Retaining the list and reloading only when needed
+
+After reading a place URL, the crawler reacquires the list panel and rows. If
+the panel is visible and contains visible, enabled rows, it proceeds without
+reopening the list. A visible list reporting zero places is also usable.
+Hidden, missing, stale, or otherwise unusable lists are reopened with
+`driver.get(list_url)`, after which the crawler scrolls to the needed position.
+
+The normal path retains the existing rows and scroll position and scrolls
+`scroll_panel` only when more rows are needed. It does not navigate browser
+history or use a separate details tab. An actual click can still be intercepted
+even when a row is visible and enabled; per-place retry handles that case.
+
+The final check follows the same reuse/reload rule. Totals are the values
+observed in the UI; whether Maps refreshes them while keeping the list open
+still requires live validation. No unconditional final reload is performed.
+
+### List-change reporting and remaining duplicate issues
+
+Previously, the adapter emitted a detailed `LIST_CHANGED`, while
+`personal_list_crawler._capture()` added a generic one before merging incoming
+issues. The merge compared the entire `{code, message}` entry, so differing
+messages caused duplicate reports of the same change.
+
+The consumer now merges the adapter's detailed issue first and keeps a single
+`LIST_CHANGED`. If metadata counts change without an accompanying issue, the
+consumer supplies the same detailed message format. A 44-to-45 change retains:
+
+```text
+LIST_CHANGED: 清單總數於執行期間改變：開始 44 筆，結束 45 筆
+```
+
+`LOAD_INCOMPLETE` remains a separate duplication case: the adapter can supply a specific loading error,
+then the consumer appends a generic error because `end_reached` is false. The
+TXT example also supplements incoming issues with a generic loading error.
+The duplication affects error reporting, not URL counts or Apify calls; the
+capture remains incomplete either way. `LIST_CHANGED` and `COUNT_MISMATCH`
+describe different failed checks and can legitimately coexist.
+
+Deduplication of `LIST_CHANGED` does not collapse item failures at different
+positions merely because their codes match. `LOAD_INCOMPLETE` deduplication
+has not been changed.
+
+### Enrichment and cached details
 
 Enrichment defaults to `richDetail=False`: URLs with a non-empty `details`
 dictionary in the shared store (including aliases) are skipped without calling
@@ -112,3 +231,6 @@ It leaves the source snapshot intact. Each place entry in the shared store
 keeps the observed URLs in `urls`, an optional `placeId`, and the most recent
 detail payload according to Apify's `scrapedAt`. A detail payload without a
 usable timestamp does not replace one with a known timestamp.
+
+The CLI reads `APIFY_TOKEN` from the process environment. Automatic loading of
+the root `.env` is currently limited to `examples/apify_details.py`.

@@ -110,19 +110,28 @@ def _capture(
             try:
                 for event in events:
                     if isinstance(event, ListMetadata):
-                        if (metadata.expected_count is not None
-                                and event.expected_count is not None
-                                and metadata.expected_count != event.expected_count
-                                and not any(issue["code"] == "LIST_CHANGED" for issue in issues)):
-                            issues.append({
-                                "code": "LIST_CHANGED",
-                                "message": "The reported list count changed during capture.",
-                            })
+                        previous_count = metadata.expected_count
                         metadata = event
                         for issue in event.issues:
                             entry = {"code": issue.code, "message": issue.message}
+                            if issue.code == "LIST_CHANGED":
+                                issues[:] = [
+                                    existing for existing in issues
+                                    if existing["code"] != "LIST_CHANGED"
+                                ]
                             if entry not in issues:
                                 issues.append(entry)
+                        if (previous_count is not None
+                                and event.expected_count is not None
+                                and previous_count != event.expected_count
+                                and not any(issue["code"] == "LIST_CHANGED" for issue in issues)):
+                            issues.append({
+                                "code": "LIST_CHANGED",
+                                "message": (
+                                    f"清單總數於執行期間改變：開始 {previous_count} 筆，"
+                                    f"結束 {event.expected_count} 筆"
+                                ),
+                            })
                         for warning in event.warnings:
                             entry = {"message": warning}
                             if entry not in warnings:
