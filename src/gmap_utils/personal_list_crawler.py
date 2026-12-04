@@ -148,10 +148,10 @@ def _capture(
                                 "placeId": place_id,
                             })
                             succeeded += 1
-                            if event.note is None or event.note_warning:
+                            if event.note_warning:
                                 warnings.append({
                                     "position": position,
-                                    "message": event.note_warning or "Note was unavailable.",
+                                    "message": event.note_warning,
                                 })
                         else:
                             failed += 1

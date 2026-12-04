@@ -27,13 +27,12 @@ class ListItem:
     error: str | None = None
     note_warning: str | None = None
 
+
 def fetch_list_urls(
     list_url: str, *, headless: bool = False
 ) -> Iterator[ListMetadata | ListItem]:
     from selenium import webdriver
     from selenium.common.exceptions import (
-        ElementClickInterceptedException,
-        ElementNotInteractableException,
         StaleElementReferenceException,
         TimeoutException,
     )
@@ -48,12 +47,25 @@ def fetch_list_urls(
     ROW = (By.CSS_SELECTOR, ".SMP2wb.fHEb6e")
     LIST_NAME = (By.CSS_SELECTOR, ".IFMGgb")
 
-    options = webdriver.ChromeOptions()
-    options.add_argument("--force-device-scale-factor=0.25")
-    if headless:
-        options.add_argument("--headless")
-    driver = webdriver.Chrome(options=options)
-    wait = WebDriverWait(driver, 10)
+    driver = None
+    name = None
+    total = None
+    final_total = None
+    loaded = 0
+    issues = []
+    warnings = []
+    end_reached = False
+
+    def try_twice(operation):
+        for attempt in range(2):
+            try:
+                return operation()
+            except Exception:
+                if attempt == 1:
+                    raise
+
+    def error_message(error):
+        return f"{type(error).__name__}: {getattr(error, 'msg', str(error))}"
 
     def read_list_name(panel):
         elements = panel.find_elements(*LIST_NAME)
@@ -67,17 +79,14 @@ def fetch_list_urls(
                 if not panel.is_displayed():
                     continue
                 rows = panel.find_elements(*ROW)
-                if any(row.is_displayed() and row.is_enabled() for row in rows):
-                    return panel
-                if not rows and read_total(panel) == 0:
+                if not rows or any(row.is_displayed() for row in rows):
                     return panel
             except StaleElementReferenceException:
                 continue
         return False
 
-    def return_to_list():
-        # 清單仍可操作就沿用；無法使用時才重新載入。
-        panel = usable_list_panel(driver)
+    def return_to_list(*, force_reload=False):
+        panel = None if force_reload else usable_list_panel(driver)
         if not panel:
             driver.get(list_url)
             panel = wait.until(usable_list_panel)
@@ -111,96 +120,133 @@ def fetch_list_urls(
             rows = panel.find_elements(*ROW)
         return rows
 
-    try:
+    def load_name():
         panel = return_to_list()
-        name = None
-        warnings = []
-        for attempt in range(2):
-            try:
-                if attempt:
-                    panel = return_to_list()
-                name = wait.until(
-                    lambda _: read_list_name(panel), "清單名稱未出現或內容為空白"
-                )
-                break
-            except (StaleElementReferenceException, TimeoutException) as error:
-                if attempt == 1:
-                    warnings.append(
-                        "清單名稱讀取失敗（已嘗試 2 次）："
-                        f"{type(error).__name__}: {error.msg}"
-                    )
-        if name is None:
-            panel = return_to_list()
-        total = read_total(panel)
-        loaded = len(panel.find_elements(*ROW))
-        issues = []
+        return wait.until(
+            lambda _: read_list_name(panel), "清單名稱未出現或內容為空白"
+        )
+
+    stage = "瀏覽器初始化"
+    try:
+        options = webdriver.ChromeOptions()
+        options.add_argument("--force-device-scale-factor=0.25")
+        if headless:
+            options.add_argument("--headless")
+        driver = try_twice(lambda: webdriver.Chrome(options=options))
+        wait = WebDriverWait(driver, 10)
+
+        stage = "清單初始化"
+        try_twice(return_to_list)
+        try:
+            name = try_twice(load_name)
+        except Exception as error:
+            warnings.append(
+                f"清單名稱讀取失敗（已嘗試 2 次）：{error_message(error)}"
+            )
+        try:
+            total = try_twice(lambda: read_total(return_to_list()))
+        except Exception as error:
+            warnings.append(
+                f"清單總數讀取失敗（已嘗試 2 次）：{error_message(error)}"
+            )
+        final_total = total
         yield ListMetadata(name=name, expected_count=total, warnings=tuple(warnings))
 
-        for index in range(total if total is not None else loaded):
-            panel = return_to_list()
-            rows = load_rows(panel, index)
-            loaded = max(loaded, len(rows))
-            if index >= len(rows):
-                issues.append(CrawlIssue(
-                    code="LOAD_INCOMPLETE",
-                    message=f"捲動後仍無法載入第 {index + 1} 個地點，目前僅載入 {len(rows)} 筆",
-                ))
-                break
+        index = 0
+        reload_required = False
+        exhausted = False
+        while total is None or index < total:
+            item = None
+            stop = False
             for attempt in range(2):
-                if attempt:
-                    panel = return_to_list()
-                    rows = load_rows(panel, index)
-                if index >= len(rows):
-                    yield ListItem(url=None, error="回到清單後找不到原位置")
-                    break
-
-                list_page_url = driver.current_url
-                stage = "點擊地點"
+                stage = "清單重新載入"
                 try:
+                    panel = return_to_list(force_reload=reload_required or attempt > 0)
+                    stage = "地點列表載入"
+                    rows = load_rows(panel, index)
+                    loaded = max(loaded, len(rows))
+                    if index >= len(rows):
+                        if total is None:
+                            exhausted = True
+                        else:
+                            issues.append(CrawlIssue(
+                                code="LOAD_INCOMPLETE",
+                                message=(
+                                    f"捲動後仍無法載入第 {index + 1} 個地點，"
+                                    f"目前僅載入 {len(rows)} 筆"
+                                ),
+                            ))
+                        stop = True
+                        break
+
+                    stage = "點擊地點"
+                    list_page_url = driver.current_url
                     row = wait.until(EC.element_to_be_clickable(rows[index]))
                     row.click()
-                    stage = "地點詳情或 URL 載入"
-                    wait.until(EC.visibility_of_element_located(DETAIL_PANEL))
+                    stage = "URL 載入"
                     wait.until(EC.url_changes(list_page_url))
-                except (
-                    ElementClickInterceptedException,
-                    ElementNotInteractableException,
-                    StaleElementReferenceException,
-                    TimeoutException,
-                ) as error:
+                    stage = "地點詳情面板載入"
+                    wait.until(
+                        EC.visibility_of_element_located(DETAIL_PANEL),
+                        "地點詳情面板未出現",
+                    )
+                    stage = "URL 讀取"
+                    url = driver.execute_script("return window.location.href")
+                    item = ListItem(url=url)
+                    break
+                except Exception as error:
                     if attempt == 1:
-                        yield ListItem(
-                            url=None,
-                            error=(
-                                f"第 {index + 1} 個地點{stage}失敗（已嘗試 2 次）："
-                                f"{type(error).__name__}: {error.msg}"
-                            ),
+                        message = (
+                            f"第 {index + 1} 個地點{stage}失敗（已嘗試 2 次）："
+                            f"{error_message(error)}"
                         )
-                    continue
-
-                url = driver.execute_script("return window.location.href")
-                yield ListItem(url=url, note=None)
+                        if total is None and index >= loaded:
+                            issues.append(CrawlIssue("LOAD_INCOMPLETE", message))
+                            stop = True
+                        else:
+                            item = ListItem(url=None, error=message)
+            if stop:
                 break
+            yield item
+            index += 1
+            reload_required = True
 
-        panel = return_to_list()
-        final_total = read_total(panel)
+        stage = "清單完整性驗證"
+
+        def final_state():
+            panel = return_to_list(force_reload=reload_required)
+            return read_total(panel), load_rows(panel, loaded - 1)
+
+        final_total, final_rows = try_twice(final_state)
         if total is not None and final_total is not None and total != final_total:
             issues.append(CrawlIssue(
                 code="LIST_CHANGED",
                 message=f"清單總數於執行期間改變：開始 {total} 筆，結束 {final_total} 筆",
             ))
-        final_rows = load_rows(panel, loaded - 1)
-        yield ListMetadata(
-            name=name,
-            expected_count=final_total,
-            issues=tuple(issues),
-            warnings=tuple(warnings),
-            end_reached=(
-                not issues
-                and total is not None
-                and loaded == total == final_total
-                and len(final_rows) == loaded
-            ),
+        end_reached = (
+            not issues
+            and (total is None or loaded == total)
+            and (final_total is None or loaded == final_total)
+            and (total is not None or exhausted)
+            and len(final_rows) == loaded
         )
+    except Exception as error:
+        issues.append(CrawlIssue(
+            "BROWSER_ERROR", f"{stage}失敗：{error_message(error)}"
+        ))
     finally:
-        driver.quit()
+        if driver is not None:
+            try:
+                try_twice(driver.quit)
+            except Exception as error:
+                issues.append(CrawlIssue(
+                    "BROWSER_ERROR", f"關閉瀏覽器失敗：{error_message(error)}"
+                ))
+
+    yield ListMetadata(
+        name=name,
+        expected_count=final_total,
+        issues=tuple(issues),
+        warnings=tuple(warnings),
+        end_reached=end_reached and not issues,
+    )

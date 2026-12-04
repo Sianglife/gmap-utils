@@ -79,14 +79,21 @@ Use `APIFY_TOKEN=your-apify-token` in `.env`, which is ignored by Git.
 Google Maps list, clicks its places, and yields their browser URLs as `ListItem`
 events. When the available rows run out before the reported total is reached,
 it scrolls the list's `scroll_panel` and waits for more rows. Two consecutive
-waits without additional rows stop loading and report `LOAD_INCOMPLETE`.
+waits without additional rows stop loading and report `LOAD_INCOMPLETE` when
+the known total has not been reached. When the total is unavailable, the crawler
+keeps discovering rows until two consecutive waits find no additional rows.
 `ListMetadata` events report the observed count and completeness; a change
 between the initial and final totals reports `LIST_CHANGED`.
-Chrome starts with `--force-device-scale-factor=0.25`. The crawler reuses the
-list while it has visible, enabled rows (or is a verified empty list), and
-reloads it only when that list is unavailable. Click and detail/URL wait
-failures get at most two attempts per place; an exhausted place yields an error
-and processing continues with the next position.
+Chrome starts with `--force-device-scale-factor=0.25`. The crawler reloads the
+list between places and before retrying a failed place, then scrolls back to
+the requested position. Reloading, row lookup, scrolling, clicking, URL-change
+and detail-container visibility waits, and reading the URL all run inside the
+same two-attempt limit per place. An exhausted place yields an error and
+processing continues with the next known position. If the total is unknown
+and further positions cannot be discovered after both attempts fail, the
+crawler records `LOAD_INCOMPLETE` and preserves its results.
+Browser startup, final verification, and shutdown also get two attempts;
+exhausted failures are recorded in the final metadata.
 
 `capture` consumes these events, saves progress to a JSON snapshot, and
 registers the place URLs in the shared store. `enrich` reads a completed JSON
@@ -111,10 +118,10 @@ leave the snapshot incomplete. The snapshot contains the issues and counts;
 the CLI prints its status and path and exits with a nonzero status when
 incomplete (130 when interrupted).
 
-List-name extraction is pending manual implementation by the user; the current
-crawler leaves `name` null. Personal place notes are outside the capture scope.
-The existing `note` field is currently null, and the snapshot layer still emits
-legacy note-unavailable warnings; removing those warnings is pending.
+List-name extraction gets up to two attempts and records failures as warnings.
+Personal place notes are outside the capture scope. The existing `note` and
+`note_warning` event fields and snapshot `note` field remain for compatibility;
+the crawler does not populate them. Missing notes do not generate warnings.
 
 ### URL text-file example
 
@@ -127,16 +134,16 @@ The example uses a visible browser by default. It writes one URL per line to
 `examples/list_urls.txt`, beside the script regardless of the working directory,
 and overwrites that file on each run. `--output` overrides the path; relative
 overrides are resolved from the working directory. At the end it prints the
-expected count, the number of URLs written, and the errors. Results already
-written are retained if crawling fails. This TXT output does not update
+expected count, the number of URLs written, errors, warnings, and the list name.
+Results already written are retained if crawling fails. This TXT output does not update
 `places.json` and is not an input to `enrich`; use `main.py capture` for that flow.
 
 ### Current limitations and validation
 
-- If the total cannot be read initially, capture only attempts the initially
-  available rows and reports incomplete results.
-- Place-detail readiness and stricter place-URL checks are deferred for later
-  issue observation. They have not been strengthened in this revision.
+- If the total remains unavailable after scanning, completeness cannot be
+  verified even when scrolling finds no additional rows.
+- The detail wait only requires a visible matching container. It does not
+  verify the loaded place's identity or enforce stricter place-URL checks.
 - The adapter and its consumers can still report duplicate `LOAD_INCOMPLETE`
   issues. `LIST_CHANGED` now keeps only the detailed count-change message.
 

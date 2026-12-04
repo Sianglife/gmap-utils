@@ -30,7 +30,7 @@ class PersonalListCrawlerTests(unittest.TestCase):
     def capture(self, name, *urls, list_id=None):
         self.adapter.return_value = iter([
             ListMetadata(name="Favorites", expected_count=len(urls)),
-            *(ListItem(url, note="") for url in urls),
+            *(ListItem(url) for url in urls),
             ListMetadata(name="Favorites", expected_count=len(urls), end_reached=True),
         ])
         return capture_list(
@@ -173,7 +173,7 @@ class PersonalListCrawlerTests(unittest.TestCase):
 
         def events():
             yield ListMetadata(name="Favorites", expected_count=2)
-            yield ListItem(OLD, note="")
+            yield ListItem(OLD)
             self.assertEqual(read_json(partial)["succeeded_count"], 1)
             yield ListItem(None, error="Could not open item")
             yield ListMetadata(name="Favorites", expected_count=2, end_reached=True)
@@ -185,10 +185,16 @@ class PersonalListCrawlerTests(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertEqual(snapshot["status"], "partial")
         self.assertEqual(snapshot["failed_count"], 1)
-        self.assertEqual(snapshot["items"][0]["note"], "")
+        self.assertIsNone(snapshot["items"][0]["note"])
         self.assertIn("ITEM_URL_FAILED", {issue["code"] for issue in snapshot["issues"]})
         with self.assertRaisesRegex(ValueError, "completed snapshot"):
             enrich_snapshot(result, places_path=self.places)
+
+    def test_out_of_scope_notes_do_not_generate_warnings(self):
+        snapshot = read_json(self.capture("without-notes.json", OLD, NEW))
+        self.assertTrue(snapshot["completed"])
+        self.assertEqual(snapshot["warnings"], [])
+        self.assertTrue(all(item["note"] is None for item in snapshot["items"]))
 
     def test_interruption_and_verified_empty_list(self):
         def events():
