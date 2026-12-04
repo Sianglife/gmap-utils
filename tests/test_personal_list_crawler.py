@@ -196,6 +196,135 @@ class PersonalListCrawlerTests(unittest.TestCase):
         self.assertEqual(snapshot["warnings"], [])
         self.assertTrue(all(item["note"] is None for item in snapshot["items"]))
 
+    def test_temporary_store_write_error_is_retried_without_losing_place_id(self):
+        store = PlaceStore(self.places)
+        store.save_details(OLD, [{"placeId": "known", "title": "Cached"}])
+        original = PlaceStore.remember
+        attempted = []
+
+        def remember(place_store, url):
+            attempted.append(url)
+            if len(attempted) == 1:
+                raise OSError("temporary write failure")
+            return original(place_store, url)
+
+        with patch.object(PlaceStore, "remember", autospec=True, side_effect=remember):
+            result = self.capture("retry-store.json", OLD, NEW)
+        snapshot = read_json(result)
+        self.assertEqual(attempted, [OLD, OLD, NEW])
+        self.assertEqual(result, self.folder / "retry-store.json")
+        self.assertTrue(snapshot["completed"])
+        self.assertEqual(snapshot["issues"], [])
+        self.assertEqual(snapshot["succeeded_count"], 2)
+        self.assertEqual(snapshot["items"][0]["placeId"], "known")
+        self.assertIsNotNone(store.lookup(NEW))
+
+    def test_store_write_failure_twice_preserves_url_and_continues(self):
+        original = PlaceStore.remember
+        for exception in (OSError, RuntimeError):
+            with self.subTest(exception=exception.__name__):
+                attempted = []
+                output = self.folder / f"failed-store-{exception.__name__}.json"
+                partial = output.with_suffix(".partial.json")
+
+                def remember(place_store, url):
+                    attempted.append(url)
+                    if url == OLD:
+                        raise exception(f"failure {attempted.count(OLD)}")
+                    return original(place_store, url)
+
+                def events():
+                    yield ListMetadata(name="Favorites", expected_count=2)
+                    yield ListItem(OLD)
+                    checkpoint = read_json(partial)
+                    self.assertEqual(checkpoint["items"][0]["googleMapsUrl"], OLD)
+                    self.assertEqual(checkpoint["issues"][0]["code"], "EXPORT_FAILED")
+                    yield ListItem(NEW)
+                    yield ListMetadata(name="Favorites", expected_count=2, end_reached=True)
+
+                self.adapter.return_value = events()
+                with patch.object(PlaceStore, "remember", autospec=True, side_effect=remember):
+                    result = capture_list(LIST, output=output, places_path=self.places)
+                snapshot = read_json(result)
+                self.assertEqual(attempted, [OLD, OLD, NEW])
+                self.assertEqual(result, partial)
+                self.assertFalse(output.exists())
+                self.assertEqual(snapshot["status"], "partial")
+                self.assertEqual(snapshot["succeeded_count"], 2)
+                self.assertEqual(snapshot["failed_count"], 0)
+                self.assertTrue(snapshot["all_urls_resolved"])
+                self.assertTrue(snapshot["count_matches"])
+                self.assertEqual(
+                    [item["googleMapsUrl"] for item in snapshot["items"]], [OLD, NEW],
+                )
+                self.assertIsNone(snapshot["items"][0]["placeId"])
+                self.assertEqual(len(snapshot["issues"]), 1)
+                issue = snapshot["issues"][0]
+                self.assertEqual(issue["code"], "EXPORT_FAILED")
+                self.assertEqual(issue["position"], 1)
+                self.assertIn("2 次", issue["message"])
+                self.assertIn(exception.__name__, issue["message"])
+                self.assertIn("failure 2", issue["message"])
+                self.assertIsNotNone(PlaceStore(self.places).lookup(NEW))
+
+    def test_interrupt_during_store_write_preserves_captured_url(self):
+        with patch.object(PlaceStore, "remember", side_effect=KeyboardInterrupt) as remember:
+            result = self.capture("interrupted-store.json", OLD, NEW)
+        snapshot = read_json(result)
+        remember.assert_called_once_with(OLD)
+        self.assertEqual(snapshot["status"], "interrupted")
+        self.assertEqual(snapshot["succeeded_count"], 1)
+        self.assertEqual(snapshot["items"][0]["googleMapsUrl"], OLD)
+        self.assertIn("USER_INTERRUPTED", {issue["code"] for issue in snapshot["issues"]})
+
+    def test_empty_apify_records_are_rejected_without_creating_store(self):
+        store = PlaceStore(self.places)
+        for records in ([], [{}], [{}, {}], [None, [], "invalid"]):
+            with self.subTest(records=records):
+                with self.assertRaisesRegex(ValueError, "no non-empty place records"):
+                    store.save_details(OLD, records)
+                self.assertFalse(self.places.exists())
+
+    def test_mixed_apify_records_keep_nonempty_dictionaries(self):
+        snapshot = self.capture("mixed-records.json", NEW)
+        details = {"placeId": "new", "title": "Valid"}
+        records = [{}, details, {}, None]
+        with patch("gmap_utils.personal_list_crawler.fetch_place_details",
+                   return_value=records):
+            report = enrich_snapshot(snapshot, places_path=self.places)
+        self.assertEqual(report, {"succeeded": 1, "skipped": 0, "failed": 0, "errors": []})
+        place = PlaceStore(self.places).lookup(NEW)
+        self.assertEqual(place["placeId"], "new")
+        self.assertEqual(place["details"], details)
+        self.assertEqual(records, [{}, details, {}, None])
+
+    def test_empty_apify_records_preserve_cache_and_continue_to_next_url(self):
+        snapshot = self.capture("empty-records.json", OLD, NEW)
+        snapshot_bytes = snapshot.read_bytes()
+        store = PlaceStore(self.places)
+        store.save_details(OLD, [{"placeId": "old", "title": "Cached"}])
+        cached = store.lookup(OLD)
+        details = {"placeId": "new", "title": "New"}
+        with patch("gmap_utils.personal_list_crawler.fetch_place_details",
+                   side_effect=[[{}], [details]]) as fetch:
+            report = enrich_snapshot(snapshot, places_path=self.places, richDetail=True)
+        self.assertEqual([call.args[0] for call in fetch.call_args_list], [[OLD], [NEW]])
+        self.assertEqual(report["succeeded"], 1)
+        self.assertEqual(report["failed"], 1)
+        self.assertEqual(report["errors"][0]["googleMapsUrl"], OLD)
+        self.assertIn("no non-empty place records", report["errors"][0]["message"])
+        self.assertEqual(store.lookup(OLD), cached)
+        self.assertEqual(store.lookup(NEW)["details"], details)
+        self.assertEqual(snapshot.read_bytes(), snapshot_bytes)
+
+    def test_ignored_empty_records_do_not_hide_conflicting_place_ids(self):
+        store = PlaceStore(self.places)
+        store.save_details(OLD, [{"placeId": "old", "title": "Cached"}])
+        before = self.places.read_bytes()
+        with self.assertRaisesRegex(ValueError, "multiple distinct place IDs"):
+            store.save_details(OLD, [{}, {"placeId": "old"}, {"placeId": "new"}])
+        self.assertEqual(self.places.read_bytes(), before)
+
     def test_interruption_and_verified_empty_list(self):
         def events():
             yield ListItem(OLD)

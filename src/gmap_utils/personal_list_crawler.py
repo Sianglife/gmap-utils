@@ -145,15 +145,29 @@ def _capture(
                     elif isinstance(event, ListItem):
                         position = succeeded + failed + 1
                         if event.url is not None and _valid_url(event.url):
-                            place_id = store.remember(event.url)
-                            items.append({
+                            item = {
                                 "listId": list_id,
                                 "position": position,
                                 "googleMapsUrl": event.url,
                                 "note": event.note,
-                                "placeId": place_id,
-                            })
+                                "placeId": None,
+                            }
+                            items.append(item)
                             succeeded += 1
+                            for attempt in range(2):
+                                try:
+                                    item["placeId"] = store.remember(event.url)
+                                    break
+                                except Exception as error:
+                                    if attempt == 1:
+                                        issues.append({
+                                            "code": "EXPORT_FAILED",
+                                            "position": position,
+                                            "message": (
+                                                "共用地點儲存寫入失敗（已嘗試 2 次）："
+                                                f"{type(error).__name__}: {error}"
+                                            ),
+                                        })
                             if event.note_warning:
                                 warnings.append({
                                     "position": position,

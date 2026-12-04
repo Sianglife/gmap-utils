@@ -100,8 +100,9 @@ class PlaceStore:
             return None
 
     def save_details(self, url: str, records: list[dict[str, Any]]) -> None:
+        records = [record for record in records if isinstance(record, dict) and record]
         if not records:
-            raise ValueError("Apify returned no place records.")
+            raise ValueError("Apify returned no non-empty place records.")
         ids = {record["placeId"] for record in records if record.get("placeId")}
         if len(ids) > 1:
             raise ValueError("Apify returned multiple distinct place IDs for one URL.")

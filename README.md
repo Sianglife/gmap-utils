@@ -98,6 +98,11 @@ exhausted failures are recorded in the final metadata.
 `capture` consumes these events, saves progress to a JSON snapshot, and
 registers the place URLs in the shared store. `enrich` reads a completed JSON
 snapshot and fetches place details into that store. Capture does not call Apify.
+Each captured URL is added to the snapshot before updating the shared store.
+A failed shared-store write gets one retry; if both attempts fail, capture
+records `EXPORT_FAILED` with the position, preserves the URL with a null
+`placeId`, and continues with the next place. This leaves a partial snapshot;
+the URL still counts as successfully captured.
 
 ```sh
 python main.py capture "PUBLIC_LIST_URL" -o list-first.json
@@ -227,6 +232,9 @@ Enrichment defaults to `richDetail=False`: URLs with a non-empty `details`
 dictionary in the shared store (including aliases) are skipped without calling
 Apify. Unknown URLs and records with missing, null, empty, or non-dictionary
 `details` are fetched. No specific detail fields are required for reuse.
+New Apify records are filtered to non-empty dictionaries before saving. Mixed
+results retain valid records; if none remain, that URL is reported as failed,
+its existing cache is preserved, and enrichment continues with the next URL.
 Use `--richDetail` (alias
 `--rich-detail`) or `enrich_snapshot(path, richDetail=True)` to fetch every
 distinct URL. The first enrichment after capture populates placeholder details
