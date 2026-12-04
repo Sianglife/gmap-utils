@@ -217,7 +217,7 @@ def _capture(
 
 def enrich_snapshot(
     path: Path, *, places_path: Path = Path("places.json"),
-    max_reviews: int = 100, language: str = "en",
+    max_reviews: int = 70, language: str = "en",
     richDetail: bool = False,
 ) -> dict[str, Any]:
     """Fetch distinct URLs, skipping cached details unless richDetail is true.

@@ -78,7 +78,7 @@ class MainAllTests(unittest.TestCase):
             call.capture("https://example.com/list", output=None, places_path=Path("places.json"),
                          list_id=None, headless=False),
             call.enrich(Path("generated-list.json"), places_path=Path("places.json"),
-                        max_reviews=100, language="en", richDetail=False),
+                        max_reviews=70, language="en", richDetail=False),
         ])
         self.assertIn("completed: generated-list.json", stdout)
         self.assertIn('"succeeded": 1', stdout)

@@ -41,7 +41,7 @@ from gmap_utils.apify_details import fetch_place_details
 
 places = fetch_place_details(
     ["https://www.google.com/maps/place/?q=place_id:ChIJN1t_tDeuEmsRUsoyG83frY4"],
-    max_reviews=100,
+    max_reviews=70,
     language="zh-TW",
 )
 ```
@@ -49,7 +49,7 @@ places = fetch_place_details(
 The function runs Apify's [Google Maps Scraper](https://apify.com/compass/crawler-google-places/input-schema)
 and waits for completion. It returns full place records, including available
 closure status, opening hours, scores, review counts, and reviews. The default
-is up to 100 newest reviews per place in English; use `max_reviews=0` for details
+is up to 70 newest reviews per place in English; use `max_reviews=0` for details
 only. You can also pass `token=` directly. Runs incur Apify charges.
 
 Results follow dataset order and may omit unavailable fields. For more than
@@ -259,6 +259,11 @@ Use `--richDetail` (alias
 distinct URL. The first enrichment after capture populates placeholder details
 without this flag; subsequent runs reuse those details. This option
 applies to enrichment; capture itself does not call Apify.
+
+Both `enrich` and `all` accept `--max-reviews` (default: 70 per place).
+For example, `python main.py enrich list.json --max-reviews 40` requests up to
+40 newest reviews per fetched place; use `--max-reviews 0` for details only.
+Python callers can set `max_reviews` on `enrich_snapshot` or `fetch_place_details`.
 
 Changing `--max-reviews` or `--language` alone does not refresh cached details.
 Add `--richDetail` to fetch them again with the new settings.

@@ -81,7 +81,7 @@ class PersonalListCrawlerTests(unittest.TestCase):
                    return_value=[{"placeId": "new"}]) as fetch:
             report = enrich_snapshot(snapshot, places_path=self.places)
             rerun = enrich_snapshot(snapshot, places_path=self.places)
-        fetch.assert_called_once_with([NEW], max_reviews=100, language="en")
+        fetch.assert_called_once_with([NEW], max_reviews=70, language="en")
         self.assertEqual(report, {"succeeded": 1, "skipped": 1,
                                   "failed": 0, "errors": []})
         self.assertEqual(store.lookup(OLD), cached)
@@ -95,7 +95,7 @@ class PersonalListCrawlerTests(unittest.TestCase):
                    return_value=[{"placeId": "new"}]) as fetch:
             report = enrich_snapshot(snapshot, places_path=other_store)
             rerun = enrich_snapshot(snapshot, places_path=other_store)
-        fetch.assert_called_once_with([NEW], max_reviews=100, language="en")
+        fetch.assert_called_once_with([NEW], max_reviews=70, language="en")
         self.assertEqual(report["succeeded"], 1)
         self.assertEqual(report["skipped"], 0)
         self.assertEqual(rerun["skipped"], 1)
@@ -122,7 +122,7 @@ class PersonalListCrawlerTests(unittest.TestCase):
                            return_value=records) as fetch:
                     report = enrich_snapshot(snapshot, places_path=self.places)
                     rerun = enrich_snapshot(snapshot, places_path=self.places)
-                fetch.assert_called_once_with([OLD], max_reviews=100, language="en")
+                fetch.assert_called_once_with([OLD], max_reviews=70, language="en")
                 self.assertEqual(report, {"succeeded": 1, "skipped": 0,
                                           "failed": 0, "errors": []})
                 self.assertEqual(PlaceStore(self.places).lookup(OLD)["details"], records[0])
