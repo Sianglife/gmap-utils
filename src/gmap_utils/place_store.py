@@ -123,7 +123,8 @@ class PlaceStore:
             )
             urls[url] = None
             versions = [
-                place["details"] for place in existing if place["details"] is not None
+                details for place in existing
+                if isinstance(details := place.get("details"), dict) and details
             ]
             details = max([*versions, latest], key=_scraped_at)
             primary_url = matched[0] if matched else url

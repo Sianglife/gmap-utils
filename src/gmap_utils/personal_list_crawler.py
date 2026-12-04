@@ -189,8 +189,15 @@ def _capture(
 def enrich_snapshot(
     path: Path, *, places_path: Path = Path("places.json"),
     max_reviews: int = 100, language: str = "en",
+    richDetail: bool = False,
 ) -> dict[str, Any]:
-    """Enrich each distinct URL using its local request as the association."""
+    """Fetch distinct URLs, skipping cached details unless richDetail is true.
+
+    Only non-empty detail dictionaries are cached. Changing max_reviews or
+    language does not invalidate them; use richDetail to request a refresh.
+    Results remain associated with the locally requested URL, and the source
+    snapshot is not modified.
+    """
     snapshot = read_json(path)
     if snapshot.get("status") != "completed" or snapshot.get("completed") is not True:
         raise ValueError("Apify enrichment requires a completed snapshot.")
@@ -201,12 +208,20 @@ def enrich_snapshot(
     urls = dict.fromkeys(item["googleMapsUrl"] for item in snapshot["items"])
     errors = []
     succeeded = 0
+    skipped = 0
     for url in urls:
         try:
+            if not richDetail:
+                place = store.lookup(url)
+                details = place.get("details") if place is not None else None
+                if isinstance(details, dict) and details:
+                    skipped += 1
+                    continue
             records = fetch_place_details([url], max_reviews=max_reviews, language=language)
             store.save_details(url, records)
         except Exception as error:
             errors.append({"googleMapsUrl": url, "message": str(error)})
         else:
             succeeded += 1
-    return {"succeeded": succeeded, "failed": len(errors), "errors": errors}
+    return {"succeeded": succeeded, "skipped": skipped,
+            "failed": len(errors), "errors": errors}

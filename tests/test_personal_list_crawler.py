@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gmap_utils.personal_list_crawler import capture_list, enrich_snapshot
-from gmap_utils.place_store import PlaceStore, read_json
+from gmap_utils.place_store import PlaceStore, read_json, write_json
 from gmap_utils.selenium_list_crawler import ListItem, ListMetadata
 from main import main
 
@@ -49,7 +49,8 @@ class PersonalListCrawlerTests(unittest.TestCase):
         ]
         with patch("gmap_utils.personal_list_crawler.fetch_place_details",
                    side_effect=responses) as fetch, redirect_stdout(io.StringIO()) as stdout:
-            code = main(["enrich", str(original), "--places", str(self.places)])
+            code = main(["enrich", str(original), "--places", str(self.places),
+                         "--richDetail"])
         self.assertEqual(code, 1)
         report = json.loads(stdout.getvalue())
         self.assertEqual(report["succeeded"], 2)
@@ -67,6 +68,104 @@ class PersonalListCrawlerTests(unittest.TestCase):
         rerun = read_json(self.capture("second.json", OLD, list_id=list_id))
         self.assertEqual(rerun["listId"], list_id)
         self.assertEqual(rerun["items"][0]["placeId"], "same")
+
+    def test_default_skips_cached_details_but_fetches_placeholders(self):
+        snapshot = self.capture("known.json", OLD, NEW, OLD)
+        store = PlaceStore(self.places)
+        store.save_details(OLD, [{"placeId": "known", "title": "Cached"}])
+        cached = store.lookup(OLD)
+        with patch("gmap_utils.personal_list_crawler.fetch_place_details",
+                   return_value=[{"placeId": "new"}]) as fetch:
+            report = enrich_snapshot(snapshot, places_path=self.places)
+            rerun = enrich_snapshot(snapshot, places_path=self.places)
+        fetch.assert_called_once_with([NEW], max_reviews=100, language="en")
+        self.assertEqual(report, {"succeeded": 1, "skipped": 1,
+                                  "failed": 0, "errors": []})
+        self.assertEqual(store.lookup(OLD), cached)
+        self.assertEqual(rerun["skipped"], 2)
+
+    def test_default_fetches_unknown_urls_once_and_then_skips_them(self):
+        snapshot = self.capture("unknown.json", NEW, NEW)
+        other_store = self.folder / "other-places.json"
+        before = snapshot.read_bytes()
+        with patch("gmap_utils.personal_list_crawler.fetch_place_details",
+                   return_value=[{"placeId": "new"}]) as fetch:
+            report = enrich_snapshot(snapshot, places_path=other_store)
+            rerun = enrich_snapshot(snapshot, places_path=other_store)
+        fetch.assert_called_once_with([NEW], max_reviews=100, language="en")
+        self.assertEqual(report["succeeded"], 1)
+        self.assertEqual(report["skipped"], 0)
+        self.assertEqual(rerun["skipped"], 1)
+        self.assertEqual(snapshot.read_bytes(), before)
+
+    def test_missing_or_invalid_details_are_fetched_and_saved(self):
+        for name, fields in (
+            ("missing", {}),
+            ("null", {"details": None}),
+            ("empty", {"details": {}}),
+            ("not-a-dictionary", {"details": ["invalid"]}),
+        ):
+            with self.subTest(details=name):
+                snapshot = self.capture(f"details-{name}.json", OLD)
+                data = read_json(self.places)
+                place = data["places"][OLD]
+                place.pop("details")
+                place["placeId"] = "known"
+                place.update(fields)
+                write_json(self.places, data)
+                # No timestamp: an empty old dictionary must not win a tie.
+                records = [{"placeId": "known", "title": "Fetched"}]
+                with patch("gmap_utils.personal_list_crawler.fetch_place_details",
+                           return_value=records) as fetch:
+                    report = enrich_snapshot(snapshot, places_path=self.places)
+                    rerun = enrich_snapshot(snapshot, places_path=self.places)
+                fetch.assert_called_once_with([OLD], max_reviews=100, language="en")
+                self.assertEqual(report, {"succeeded": 1, "skipped": 0,
+                                          "failed": 0, "errors": []})
+                self.assertEqual(PlaceStore(self.places).lookup(OLD)["details"], records[0])
+                self.assertEqual(rerun["skipped"], 1)
+
+    def test_changing_review_limit_or_language_reuses_cached_details(self):
+        snapshot = self.capture("cached-options.json", OLD)
+        PlaceStore(self.places).save_details(OLD, [{"title": "Cached"}])
+        before = self.places.read_bytes()
+        for max_reviews, language in ((500, "en"), (100, "zh-TW"), (500, "zh-TW")):
+            with self.subTest(max_reviews=max_reviews, language=language):
+                with patch("gmap_utils.personal_list_crawler.fetch_place_details") as fetch:
+                    report = enrich_snapshot(
+                        snapshot, places_path=self.places,
+                        max_reviews=max_reviews, language=language,
+                    )
+                fetch.assert_not_called()
+                self.assertEqual(report, {"succeeded": 0, "skipped": 1,
+                                          "failed": 0, "errors": []})
+                self.assertEqual(self.places.read_bytes(), before)
+
+    def test_cli_defaults_to_skipping_existing_places(self):
+        snapshot = self.capture("cli-known.json", OLD)
+        PlaceStore(self.places).save_details(OLD, [{"placeId": "known"}])
+        with patch("gmap_utils.personal_list_crawler.fetch_place_details") as fetch, \
+                redirect_stdout(io.StringIO()) as stdout:
+            code = main(["enrich", str(snapshot), "--places", str(self.places)])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(stdout.getvalue())["skipped"], 1)
+        fetch.assert_not_called()
+
+    def test_rich_detail_refreshes_already_cached_details(self):
+        snapshot = self.capture("refresh.json", OLD)
+        store = PlaceStore(self.places)
+        store.save_details(OLD, [{"placeId": "known", "scrapedAt": "2026-12-01T00:00:00Z"}])
+        refreshed = {"placeId": "known", "scrapedAt": "2026-12-04T00:00:00Z"}
+        with patch("gmap_utils.personal_list_crawler.fetch_place_details",
+                   return_value=[refreshed]) as fetch:
+            report = enrich_snapshot(
+                snapshot, places_path=self.places, richDetail=True,
+                max_reviews=500, language="zh-TW",
+            )
+        fetch.assert_called_once_with([OLD], max_reviews=500, language="zh-TW")
+        self.assertEqual(report["succeeded"], 1)
+        self.assertEqual(report["skipped"], 0)
+        self.assertEqual(store.lookup(OLD)["details"], refreshed)
 
     def test_progress_is_saved_before_browser_continues(self):
         output = self.folder / "result.json"

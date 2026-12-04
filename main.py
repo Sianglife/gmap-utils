@@ -22,6 +22,10 @@ def main(argv: list[str] | None = None) -> int:
     enrich.add_argument("snapshot", type=Path)
     enrich.add_argument("--max-reviews", type=int, default=100)
     enrich.add_argument("--language", default="en")
+    enrich.add_argument(
+        "--richDetail", "--rich-detail", dest="richDetail", action="store_true",
+        help="Fetch every distinct URL, including places already in the shared store",
+    )
     for command in (capture, enrich):
         command.add_argument("--places", type=Path, default=Path("places.json"))
 
@@ -40,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
         report = enrich_snapshot(
             args.snapshot, places_path=args.places,
             max_reviews=args.max_reviews, language=args.language,
+            richDetail=args.richDetail,
         )
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 1 if report["failed"] else 0

@@ -83,6 +83,8 @@ before the next browser operation.
 python main.py capture "PUBLIC_LIST_URL" -o list-first.json
 python main.py capture "PUBLIC_LIST_URL" --list-id "LIST_ID_FROM_FIRST_SNAPSHOT" -o list-next.json
 python main.py enrich list-next.json --language zh-TW
+# Fetch all distinct URLs, including previously registered places:
+python main.py enrich list-next.json --language zh-TW --richDetail
 ```
 
 Capture defaults to a visible browser and supports `--headless`. An incomplete
@@ -90,7 +92,22 @@ capture leaves a `.partial.json` with its progress and issues. Use a fresh outpu
 path for each run. Both commands use the same `places.json` in the working
 directory by default. Pass `--places PATH` to both commands to use another store.
 
-Enrichment uses `APIFY_TOKEN` and emits a JSON report of successes and failures.
+Enrichment defaults to `richDetail=False`: URLs with a non-empty `details`
+dictionary in the shared store (including aliases) are skipped without calling
+Apify. Unknown URLs and records with missing, null, empty, or non-dictionary
+`details` are fetched. No specific detail fields are required for reuse.
+Use `--richDetail` (alias
+`--rich-detail`) or `enrich_snapshot(path, richDetail=True)` to fetch every
+distinct URL. The first enrichment after capture populates placeholder details
+without this flag; subsequent runs reuse those details. This option
+applies to enrichment; capture itself does not call Apify.
+
+Changing `--max-reviews` or `--language` alone does not refresh cached details.
+Add `--richDetail` to fetch them again with the new settings.
+
+Enrichment uses `APIFY_TOKEN` for requests and emits a JSON report containing
+`succeeded`, `skipped`, `failed`, and `errors`. Skips are not failures and need
+no Apify credentials. Duplicate URLs in one snapshot are processed only once.
 It leaves the source snapshot intact. Each place entry in the shared store
 keeps the observed URLs in `urls`, an optional `placeId`, and the most recent
 detail payload according to Apify's `scrapedAt`. A detail payload without a
