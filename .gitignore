@@ -229,3 +229,8 @@ list.partial.json
 places.json
 places.json.lock
 list.json
+
+# Local Apify recovery journals, archived runs and diagnostic datasets
+*.apify.json
+*.apify.json.lock
+*.apify.*.json

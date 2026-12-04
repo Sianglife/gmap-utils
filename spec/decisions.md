@@ -267,3 +267,42 @@ Q12、Q13 已依使用者答案定案並實作。離線測試涵蓋缺少、null
 - 只有擷取通過既有完整性檢查後，才將 `capture_list()` 實際回傳的快照路徑交給 `enrich_snapshot()`。擷取未完成或失敗時保留原本的 partial 輸出，不啟動 Apify；中斷沿用退出碼 130，其他失敗為 1，正常成功為 0。
 - 沿用 `.env` 自動載入與既有環境變數優先的設定。輸出先顯示擷取狀態與路徑，再列印 enrichment JSON 報告；原有獨立 `capture`、`enrich` 命令保留。
 - 離線測試驗證先後順序、實際輸出路徑、參數傳遞、兩種 richDetail 拼字及失敗時不啟動後續階段；未執行真實瀏覽器或 Apify 請求。
+
+## Apify 單一批次與中斷恢復（2026-12-04 定案）
+
+依本次 grill-me 訪談，使用者確認 Q14–Q21 及整體計畫，授權實作、測試、提供實際驗證方式並開獨立 draft PR。PR #1 已合併，新 PR 直接以 main 為 base。原 `/workspace/gmap-utils` 工作目錄維持 main；本次使用獨立 worktree。
+
+| 問題 | 前置決策 | 類型／狀態 | 已確認答案與影響 |
+| --- | --- | --- | --- |
+| Q14 批次及中斷恢復 | 多 URL 一次輸入一個 run | 範圍／已確認 | 同一 PR 納入輸入、參數、run ID、dataset ID 保存；下次 enrich 優先恢復原 run。提供使用者可執行的真實 Apify 驗證條件與步驟。 |
+| Q15 部分成功 | 一個 run 可只取得部分 URL | 資料保留／已確認 | 保存可明確配對的有效結果，其他 URL 報錯並保留舊資料；單次執行不拆單、不自動另開 run。 |
+| Q16 批次配對 | 逐筆綁定不再適用 | 資料契約／已確認 | 僅按 inputStartUrl 與送出 URL 精確比對，不按順序、輸出 url 或 placeId 猜測。缺少、未知或無效 inputStartUrl 的非空紀錄保存診斷檔，不能寫到任一地點。此決策取代既有 Q8/Q11 中的單 URL 呼叫與忽略 inputStartUrl 規則；每一已配對 URL 的多個不同 placeId 仍報錯。 |
+| Q17 Ctrl+C | 已有中斷恢復 | 遠端執行／已確認 | 只中斷本機等待；不 abort 遠端 run。要停止遠端由使用者在 Console 操作；再次以原設定 enrich 接回。 |
+| Q18 啟動結果不確定 | 可能 POST 已送出但未保存 ID | 付費及恢復／已確認 | 啟動前落盤 starting；關閉 SDK 啟動自動重試。無 run ID 時不得自動再啟動，提示使用者從 Console 找 ID，以 --run-id 手動接回，先驗證 actor 及 INPUT。無法確認時停止。 |
+| Q19 原 run 失敗／部分完成 | 部分有效資料可保存 | 付費／已確認 | 下次預設讀取同一 run／dataset 並重試本機保存；須明確 --new-run 才再次啟動付費 run。新 run 沿用 richDetail 篩選規則。 |
+| Q20 恢復設定 | 已確認優先接回原 run | 恢復契約／已確認 | 恢復時快照路徑及內容、places 路徑、評論數、語言及 richDetail 不混用；變更時拒絕，須原設定恢復或明確新 run。快取因已保存部分結果而改變不算設定變更。 |
+| Q21 成功後強制重爬 | Q19 已限制失敗後另開 run | 付費／已確認 | 成功完成後再帶 richDetail 自動建立新 run；尚未完成時 richDetail 仍恢復原 run，失敗／部分完成仍需 --new-run。 |
+
+### 實作及驗收計畫
+
+1. 共用輸入驗證，保留直接 fetch_place_details API；enrich/all 改用批次流程，capture 行為不變。
+2. 先恢復 journal 才重新檢查快取。新批次去重並篩選待爬 URL，一次 start；全部略過不需 Token。
+3. 以快照旁 `<snapshot>.apify.json` 保存原子 journal 並鎖住整段操作，避免同一快照的並行程序重複 start。替換已知 run 前封存 journal 及既有診斷資料。
+4. start 前保存輸入，start 回應後立即保存 ID。其後只讀取遠端狀態；Ctrl+C 或網路／dataset 讀取失敗保留恢復點，不 abort、不 resurrect。
+5. 等 run 結束後完整讀取 dataset，再按原始 URL 分組驗證及保存，避免分頁中斷造成同一地點的紀錄只處理一部分。FAILED／ABORTED／TIMED-OUT 仍嘗試保存有效資料，整體維持 partial。
+6. 保存無法配對資料供診斷；不改寫快照或 Selenium 的 partial 輸出。報告保留四個原計數欄位，補充狀態、run/dataset ID、journal 與診斷路徑。
+7. 離線驗收：單次多 URL、去重快取、亂序及錯誤配對、同地點多紀錄／衝突、部分失敗、讀取／寫入／中斷後恢復、未知啟動、人工接回驗證、設定不混用、明確新 run、完成後強制刷新、CLI 退出碼及旗標。
+8. 真實測試條件及方式見 `spec/apify-batch-testing.md`；本次自動測試不啟動付費 actor，不以 mock 通過宣稱真實 Apify 欄位已驗證。
+
+### 相容性與範圍
+
+- 最小／空詳情、別名、scrapedAt 新版保留、來源快照不改寫及 richDetail=false 沿用既有決策。
+- 完成成功且無需恢復時，改評論數或語言仍不使快取失效（Q13）；不混用限制適用於接回未完成 journal。
+- `--new-run`、`--run-id` 提供於獨立 enrich；all 仍先 capture，不重用已存在的輸出。all 的 Apify 階段中斷後用其已完成快照執行 enrich，原設定照抄即可。
+- 不加入 streaming 保存、付費 run 自動重試、URL 正規化猜測、遠端取消／復活、MongoDB 或 Selenium 改動。
+
+### 本次離線驗收結果
+
+- Apify Client 2.5.1 與 3.6.0 分別執行完整 suite，各 102 項通過；包含按實際 SDK RunClient 介面建立 autospec 的執行中輪詢測試，避免 v2/v3 參數差異被寬鬆 mock 掩蓋。
+- 另涵蓋並行 enrich 只啟動一次、POST 前落盤失敗不啟動、POST 後 ID 尚未落盤的故障阻止自動重送、舊診斷資料封存及額外不明紀錄使整體 partial。
+- git diff --check 通過；真實付費 Apify run 未執行，inputStartUrl 的線上行為仍須依實測文件驗證。

@@ -32,6 +32,10 @@ def main(argv: list[str] | None = None) -> int:
             "--richDetail", "--rich-detail", dest="richDetail", action="store_true",
             help="Fetch every distinct URL, including places already in the shared store",
         )
+    recovery = enrich.add_mutually_exclusive_group()
+    recovery.add_argument("--new-run", action="store_true",
+                          help="Explicitly start a new paid batch instead of resuming a known run")
+    recovery.add_argument("--run-id", help="Recover an ambiguous start after verifying actor and INPUT")
     for command in (capture, enrich, all_command):
         command.add_argument("--places", type=Path, default=Path("places.json"))
 
@@ -57,14 +61,20 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
         else:
             path = args.snapshot
+        recovery_options = {}
+        if args.command == "enrich":
+            if args.new_run:
+                recovery_options["new_run"] = True
+            if args.run_id:
+                recovery_options["run_id"] = args.run_id
         report = enrich_snapshot(
             path, places_path=args.places,
             max_reviews=args.max_reviews, language=args.language,
-            richDetail=args.richDetail,
+            richDetail=args.richDetail, **recovery_options,
         )
         print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 1 if report["failed"] else 0
-    except (OSError, ValueError) as error:
+        return 1 if report["failed"] or report.get("status", "completed") != "completed" else 0
+    except Exception as error:
         print(str(error), file=sys.stderr)
         return 1
     except KeyboardInterrupt:
