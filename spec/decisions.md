@@ -310,3 +310,7 @@ Q12、Q13 已依使用者答案定案並實作。離線測試涵蓋缺少、null
 Q22–Q42 需求已收斂；整合 schema、來源評論保存、寫入順序、介面、錯誤及驗收計畫已整理於 spec/mongodb-export-plan.md，待最後共同理解確認。本輪只完成規劃文件，未實作、未執行測試或寫入 MongoDB。
 
 使用者已確認 MongoDB 整合規劃，授權提交到新分支、開始實作、完成後開 draft PR。
+
+### MongoDB export 實作交付
+
+已在 codex/mongodb-export 依定案規劃實作；評論仍在 places.json 內累積，MongoDB 拆成 reviews，抓取時間與發布時間分離。驗收與需求／實作一致性檢查見 spec/mongodb-export-review.md，使用方式見 README 與 spec/mongodb-export-testing.md。本次不修改或合併仍開啟的批次 PR #4。
