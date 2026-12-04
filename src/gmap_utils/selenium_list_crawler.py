@@ -36,6 +36,7 @@ def fetch_list_urls(
     from selenium.webdriver.support import expected_conditions as EC
     from selenium.webdriver.support.ui import WebDriverWait
 
+    SCROLL_PANEL = (By.CSS_SELECTOR, ".m6QErb.DxyBCb.kA9KIf.dS8AEf.XiKgde.ecceSd.ussYcc.niPYPd")
     LIST_PANEL = (By.CSS_SELECTOR, ".m6QErb.XiKgde")
     DETAIL_PANEL = (By.CSS_SELECTOR, ".m6QErb.DxyBCb.kA9KIf.dS8AEf.XiKgde")
     TOTAL_FIELD = (By.CSS_SELECTOR, ".wuvLZe h2")
@@ -62,16 +63,45 @@ def fetch_list_urls(
                 return int(match.group())
         return None
 
+    def load_rows(panel, index):
+        rows = panel.find_elements(*ROW)
+        stalled = 0
+        while index >= len(rows) and stalled < 2:
+            previous_count = len(rows)
+            scroll_panel = wait.until(EC.visibility_of_element_located(SCROLL_PANEL))
+            driver.execute_script(
+                "arguments[0].scrollTop = arguments[0].scrollHeight", scroll_panel
+            )
+            try:
+                wait.until(lambda _: len(panel.find_elements(*ROW)) > previous_count)
+            except TimeoutException:
+                stalled += 1
+            else:
+                stalled = 0
+            rows = panel.find_elements(*ROW)
+        return rows
+
     try:
         panel = return_to_list()
         total = read_total(panel)
         loaded = len(panel.find_elements(*ROW))
+        issues = []
         yield ListMetadata(expected_count=total)
 
-        for index in range(loaded):
+        for index in range(total if total is not None else loaded):
+            panel = return_to_list()
+            rows = load_rows(panel, index)
+            loaded = max(loaded, len(rows))
+            if index >= len(rows):
+                issues.append(CrawlIssue(
+                    code="LOAD_INCOMPLETE",
+                    message=f"捲動後仍無法載入第 {index + 1} 個地點，目前僅載入 {len(rows)} 筆",
+                ))
+                break
             for attempt in range(2):
-                panel = return_to_list()
-                rows = panel.find_elements(*ROW)
+                if attempt:
+                    panel = return_to_list()
+                    rows = load_rows(panel, index)
                 if index >= len(rows):
                     yield ListItem(url=None, error="回到清單後找不到原位置")
                     break
@@ -93,12 +123,20 @@ def fetch_list_urls(
 
         panel = return_to_list()
         final_total = read_total(panel)
+        if total is not None and final_total is not None and total != final_total:
+            issues.append(CrawlIssue(
+                code="LIST_CHANGED",
+                message=f"清單總數於執行期間改變：開始 {total} 筆，結束 {final_total} 筆",
+            ))
+        final_rows = load_rows(panel, loaded - 1)
         yield ListMetadata(
             expected_count=final_total,
+            issues=tuple(issues),
             end_reached=(
-                total is not None
+                not issues
+                and total is not None
                 and loaded == total == final_total
-                and len(panel.find_elements(*ROW)) == loaded
+                and len(final_rows) == loaded
             ),
         )
     finally:

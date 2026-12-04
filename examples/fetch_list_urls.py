@@ -1,5 +1,7 @@
 """Save discovered URLs to a text file and print a crawl summary.
 
+The default output is list_urls.txt beside this script in examples/.
+
 Run from the project directory after installing the package:
     python examples/fetch_list_urls.py "PUBLIC_LIST_URL"
     python examples/fetch_list_urls.py "PUBLIC_LIST_URL" --headless
@@ -8,6 +10,7 @@ Run from the project directory after installing the package:
 
 import argparse
 from contextlib import closing
+from pathlib import Path
 
 from gmap_utils.selenium_list_crawler import ListMetadata, fetch_list_urls
 
@@ -16,10 +19,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("list_url", help="Public Google Maps list URL")
     parser.add_argument("--headless", action="store_true", help="Run Chrome without a window")
-    parser.add_argument("--output", default="list_urls.txt", help="Output text file (default: list_urls.txt)")
+    parser.add_argument(
+        "--output", type=Path,
+        default=Path(__file__).resolve().with_name("list_urls.txt"),
+        help="Output text file (default: examples/list_urls.txt)",
+    )
     args = parser.parse_args()
 
     expected_count = None
+    end_reached = False
     actual_count = 0
     errors = []
     try:
@@ -27,6 +35,7 @@ def main() -> int:
             with closing(fetch_list_urls(args.list_url, headless=args.headless)) as events:
                 for event in events:
                     if isinstance(event, ListMetadata):
+                        end_reached = event.end_reached
                         if event.expected_count is not None:
                             expected_count = event.expected_count
                         errors.extend(f"{issue.code}: {issue.message}" for issue in event.issues)
@@ -38,6 +47,15 @@ def main() -> int:
                             errors.append(event.error)
     except Exception as exc:
         errors.append(f"{type(exc).__name__}: {exc}")
+
+    if expected_count is None:
+        errors.append("TOTAL_UNAVAILABLE: 無法取得預期數量")
+    elif actual_count != expected_count:
+        errors.append(
+            f"COUNT_MISMATCH: 預期 {expected_count} 筆，實際寫入 {actual_count} 筆"
+        )
+    if not end_reached:
+        errors.append("LOAD_INCOMPLETE: 尚未確認清單已完整載入")
 
     print(f"預期數量：{expected_count if expected_count is not None else '未知'}")
     print(f"實際數量：{actual_count}")

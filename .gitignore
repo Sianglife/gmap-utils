@@ -222,3 +222,5 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 .vscode
+list_urls.txt
+examples/apify_details.csv
