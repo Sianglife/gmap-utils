@@ -46,6 +46,7 @@ def fetch_list_urls(
     DETAIL_PANEL = (By.CSS_SELECTOR, ".m6QErb.DxyBCb.kA9KIf.dS8AEf.XiKgde")
     TOTAL_FIELD = (By.CSS_SELECTOR, ".wuvLZe h2")
     ROW = (By.CSS_SELECTOR, ".SMP2wb.fHEb6e")
+    LIST_NAME = (By.CSS_SELECTOR, ".IFMGgb")
 
     options = webdriver.ChromeOptions()
     options.add_argument("--force-device-scale-factor=0.25")
@@ -53,6 +54,12 @@ def fetch_list_urls(
         options.add_argument("--headless")
     driver = webdriver.Chrome(options=options)
     wait = WebDriverWait(driver, 10)
+
+    def read_list_name(panel):
+        elements = panel.find_elements(*LIST_NAME)
+        if elements:
+            return elements[0].text.strip() or None
+        return None
 
     def usable_list_panel(_):
         for panel in driver.find_elements(*LIST_PANEL):
@@ -106,10 +113,28 @@ def fetch_list_urls(
 
     try:
         panel = return_to_list()
+        name = None
+        warnings = []
+        for attempt in range(2):
+            try:
+                if attempt:
+                    panel = return_to_list()
+                name = wait.until(
+                    lambda _: read_list_name(panel), "清單名稱未出現或內容為空白"
+                )
+                break
+            except (StaleElementReferenceException, TimeoutException) as error:
+                if attempt == 1:
+                    warnings.append(
+                        "清單名稱讀取失敗（已嘗試 2 次）："
+                        f"{type(error).__name__}: {error.msg}"
+                    )
+        if name is None:
+            panel = return_to_list()
         total = read_total(panel)
         loaded = len(panel.find_elements(*ROW))
         issues = []
-        yield ListMetadata(expected_count=total)
+        yield ListMetadata(name=name, expected_count=total, warnings=tuple(warnings))
 
         for index in range(total if total is not None else loaded):
             panel = return_to_list()
@@ -166,8 +191,10 @@ def fetch_list_urls(
             ))
         final_rows = load_rows(panel, loaded - 1)
         yield ListMetadata(
+            name=name,
             expected_count=final_total,
             issues=tuple(issues),
+            warnings=tuple(warnings),
             end_reached=(
                 not issues
                 and total is not None

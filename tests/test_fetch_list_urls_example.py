@@ -10,11 +10,12 @@ from gmap_utils.selenium_list_crawler import ListItem, ListMetadata
 
 
 class FetchListUrlsExampleTests(unittest.TestCase):
-    def run_example(self, expected, actual, end_reached):
+    def run_example(self, expected, actual, end_reached, *, name="Favorites", warnings=()):
         events = [
-            ListMetadata(expected_count=expected),
+            ListMetadata(name=name, expected_count=expected, warnings=warnings),
             *(ListItem(url=f"https://example.com/{index}") for index in range(actual)),
-            ListMetadata(expected_count=expected, end_reached=end_reached),
+            ListMetadata(name=name, expected_count=expected, end_reached=end_reached,
+                         warnings=warnings),
         ]
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "urls.txt"
@@ -26,6 +27,19 @@ class FetchListUrlsExampleTests(unittest.TestCase):
                 status = main()
             self.assertEqual(len(output.read_text(encoding="utf-8").splitlines()), actual)
             return status, summary.getvalue()
+
+    def test_prints_list_name_at_end_of_summary(self):
+        status, summary = self.run_example(2, 2, True, name="我的收藏")
+        self.assertEqual(status, 0)
+        self.assertEqual(summary.splitlines()[-1], "清單名稱：我的收藏")
+
+    def test_missing_name_prints_unknown_and_warning_once_without_failing(self):
+        warning = "清單名稱讀取失敗（已嘗試 2 次）：TimeoutException: name not ready"
+        status, summary = self.run_example(2, 2, True, name=None, warnings=(warning,))
+        self.assertEqual(status, 0)
+        self.assertEqual(summary.splitlines()[-1], "清單名稱：未知")
+        self.assertIn("警告內容：", summary)
+        self.assertEqual(summary.count(warning), 1)
 
     def test_partial_list_reports_count_mismatch_and_incomplete_loading(self):
         status, summary = self.run_example(44, 20, False)

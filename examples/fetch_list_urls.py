@@ -26,19 +26,26 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    name = None
     expected_count = None
     end_reached = False
     actual_count = 0
     errors = []
+    warnings = []
     try:
         with open(args.output, "w", encoding="utf-8") as output:
             with closing(fetch_list_urls(args.list_url, headless=args.headless)) as events:
                 for event in events:
                     if isinstance(event, ListMetadata):
+                        if event.name is not None:
+                            name = event.name
                         end_reached = event.end_reached
                         if event.expected_count is not None:
                             expected_count = event.expected_count
                         errors.extend(f"{issue.code}: {issue.message}" for issue in event.issues)
+                        for warning in event.warnings:
+                            if warning not in warnings:
+                                warnings.append(warning)
                     else:
                         if event.url:
                             output.write(event.url + "\n")
@@ -65,6 +72,11 @@ def main() -> int:
             print(f"- {error}")
     else:
         print("無")
+    if warnings:
+        print("警告內容：")
+        for warning in warnings:
+            print(f"- {warning}")
+    print(f"清單名稱：{name if name is not None else '未知'}")
     return 1 if errors else 0
 
 

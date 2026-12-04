@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
 from selenium.common.exceptions import (
     ElementClickInterceptedException,
@@ -16,10 +16,10 @@ class ImmediateWait:
     def __init__(self, driver, timeout):
         self.driver = driver
 
-    def until(self, condition):
+    def until(self, condition, message=""):
         result = condition(self.driver)
         if not result:
-            raise TimeoutException()
+            raise TimeoutException(message)
         return result
 
 
@@ -27,13 +27,15 @@ class SeleniumListCrawlerTests(unittest.TestCase):
     def crawl(
         self, maximum, *, initial_total=44, final_total=None,
         keep_list_usable=True, click_failures=None, disabled_rows=(),
-        detail_timeouts=(),
+        detail_timeouts=(), list_name="Favorites", name_results=(),
     ):
         if final_total is None:
             final_total = initial_total
         failures = {index: list(errors) for index, errors in (click_failures or {}).items()}
         driver = Mock()
         panel = Mock()
+        driver.list_panel = panel
+        names = iter(name_results)
         detail_panel = Mock()
         scroll_panel = Mock()
         initialized = False
@@ -72,11 +74,23 @@ class SeleniumListCrawlerTests(unittest.TestCase):
 
         def find_elements(by, selector):
             nonlocal total_reads
+            if selector == ".IFMGgb":
+                value = next(names, list_name)
+                if value is None:
+                    return []
+                element = Mock(spec=WebElement)
+                if isinstance(value, Exception):
+                    type(element).text = PropertyMock(side_effect=value)
+                else:
+                    element.text = value
+                return [element]
             if selector == ".wuvLZe h2":
                 total = initial_total if total_reads == 0 else final_total
                 total_reads += 1
                 return [Mock(text=f"Owner\u00b7{total} places\u00b7shared")]
-            return [row(index) for index in range(loaded)]
+            if selector == ".SMP2wb.fHEb6e":
+                return [row(index) for index in range(loaded)]
+            self.fail(f"Unexpected panel selector: {selector}")
 
         def execute_script(script, *args):
             nonlocal loaded
@@ -111,6 +125,75 @@ class SeleniumListCrawlerTests(unittest.TestCase):
         self.assertNotIn("--headless", options.arguments)
         driver.quit.assert_called_once()
         return events, clicked, driver
+
+    def test_list_name_is_trimmed_and_preserved_in_both_metadata_events(self):
+        for count in (0, 2):
+            with self.subTest(count=count):
+                events, _, driver = self.crawl(
+                    count, initial_total=count, list_name="  我的收藏 \n",
+                )
+                self.assertEqual(events[0].name, "我的收藏")
+                self.assertEqual(events[-1].name, "我的收藏")
+                self.assertFalse(events[0].warnings)
+                self.assertFalse(events[-1].warnings)
+                self.assertTrue(events[-1].end_reached)
+                reads = [call for call in driver.list_panel.find_elements.call_args_list
+                         if call.args[1] == ".IFMGgb"]
+                self.assertEqual(len(reads), 1)
+
+    def test_list_name_retry_can_succeed(self):
+        for failure in (StaleElementReferenceException("name changed"),
+                        TimeoutException("name not ready"), None, "   "):
+            with self.subTest(failure=failure):
+                events, clicked, driver = self.crawl(
+                    2, initial_total=2, name_results=(failure, "  Recovered  "),
+                )
+                self.assertEqual(clicked, [0, 1])
+                self.assertEqual(events[0].name, "Recovered")
+                self.assertEqual(events[-1].name, "Recovered")
+                self.assertFalse(events[0].warnings)
+                self.assertFalse(events[-1].warnings)
+                self.assertTrue(events[-1].end_reached)
+                reads = [call for call in driver.list_panel.find_elements.call_args_list
+                         if call.args[1] == ".IFMGgb"]
+                self.assertEqual(len(reads), 2)
+
+    def test_list_name_failure_twice_records_warning_and_continues(self):
+        for exception in (StaleElementReferenceException, TimeoutException):
+            with self.subTest(exception=exception.__name__):
+                events, clicked, driver = self.crawl(
+                    2, initial_total=2,
+                    name_results=(exception("first"), exception("second")),
+                )
+                self.assertEqual(clicked, [0, 1])
+                self.assertEqual(
+                    [event.url for event in events if isinstance(event, ListItem)],
+                    ["https://example.com/place/0", "https://example.com/place/1"],
+                )
+                self.assertIsNone(events[0].name)
+                self.assertIsNone(events[-1].name)
+                self.assertEqual(len(events[0].warnings), 1)
+                self.assertEqual(events[0].warnings, events[-1].warnings)
+                warning = events[-1].warnings[0]
+                self.assertIn("2 次", warning)
+                self.assertIn(exception.__name__, warning)
+                self.assertIn("second", warning)
+                self.assertFalse(events[-1].issues)
+                self.assertTrue(events[-1].end_reached)
+                reads = [call for call in driver.list_panel.find_elements.call_args_list
+                         if call.args[1] == ".IFMGgb"]
+                self.assertEqual(len(reads), 2)
+
+    def test_missing_or_blank_list_name_records_timeout_warning(self):
+        for name in (None, " \t\n "):
+            with self.subTest(name=name):
+                events, clicked, _ = self.crawl(2, initial_total=2, list_name=name)
+                self.assertEqual(clicked, [0, 1])
+                self.assertIsNone(events[-1].name)
+                self.assertEqual(len(events[-1].warnings), 1)
+                self.assertIn("TimeoutException", events[-1].warnings[0])
+                self.assertIn("清單名稱未出現或內容為空白", events[-1].warnings[0])
+                self.assertTrue(events[-1].end_reached)
 
     def test_scrolls_panel_to_capture_all_44_places_without_reloading_usable_list(self):
         events, clicked, driver = self.crawl(44)
