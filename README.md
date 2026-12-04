@@ -112,10 +112,26 @@ python main.py enrich list-next.json --language zh-TW
 python main.py enrich list-next.json --language zh-TW --richDetail
 ```
 
+Run both stages with `all`:
+
+```sh
+python main.py all "PUBLIC_LIST_URL" -o list-first.json --language zh-TW
+python main.py all "PUBLIC_LIST_URL" -o list-next.json --language zh-TW --richDetail
+```
+
+`all` captures the list, then enriches the completed snapshot returned by
+capture. It accepts the capture options (`--output`, `--list-id`, `--headless`)
+and enrichment options (`--max-reviews`, `--language`, `--richDetail` or
+`--rich-detail`). Both stages use the same `--places` path. Incomplete or failed
+captures retain their partial snapshot and skip enrichment. The command prints
+the capture status and path, followed by the enrichment JSON report when that
+stage runs. Capture or enrichment failure returns exit code 1; interruption
+returns 130. Normal success returns 0.
+
 Capture defaults to a visible browser and supports `--headless`. An incomplete
 capture leaves a `.partial.json` with its progress and issues. Use a fresh output
-path for each run. Both commands use the same `places.json` in the working
-directory by default. Pass `--places PATH` to both commands to use another store.
+path for each run. All commands use `places.json` in the working directory by
+default. Pass `--places PATH` to use another store.
 
 Capture writes a formal JSON snapshot only after completeness checks pass.
 Unknown totals, mismatched counts, unconfirmed loading, and failed place URLs

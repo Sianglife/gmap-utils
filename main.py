@@ -15,20 +15,24 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     capture = commands.add_parser("capture", help="Capture a public Google Maps list")
-    capture.add_argument("list_url")
-    capture.add_argument("-o", "--output", type=Path)
-    capture.add_argument("--list-id", help="Update a previously imported list")
-    capture.add_argument("--headless", action="store_true")
-
     enrich = commands.add_parser("enrich", help="Fetch Apify details for a completed snapshot")
     enrich.add_argument("snapshot", type=Path)
-    enrich.add_argument("--max-reviews", type=int, default=100)
-    enrich.add_argument("--language", default="en")
-    enrich.add_argument(
-        "--richDetail", "--rich-detail", dest="richDetail", action="store_true",
-        help="Fetch every distinct URL, including places already in the shared store",
+    all_command = commands.add_parser(
+        "all", help="Capture a public Google Maps list, then enrich its completed snapshot",
     )
-    for command in (capture, enrich):
+    for command in (capture, all_command):
+        command.add_argument("list_url")
+        command.add_argument("-o", "--output", type=Path)
+        command.add_argument("--list-id", help="Update a previously imported list")
+        command.add_argument("--headless", action="store_true")
+    for command in (enrich, all_command):
+        command.add_argument("--max-reviews", type=int, default=100)
+        command.add_argument("--language", default="en")
+        command.add_argument(
+            "--richDetail", "--rich-detail", dest="richDetail", action="store_true",
+            help="Fetch every distinct URL, including places already in the shared store",
+        )
+    for command in (capture, enrich, all_command):
         command.add_argument("--places", type=Path, default=Path("places.json"))
 
     args = parser.parse_args(argv)
@@ -38,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
             encoding="utf-8-sig",
             override=False,
         )
-        if args.command == "capture":
+        if args.command in {"capture", "all"}:
             path = capture_list(
                 args.list_url, output=args.output, places_path=args.places,
                 list_id=args.list_id, headless=args.headless,
@@ -47,9 +51,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{snapshot['status']}: {path}")
             if snapshot["status"] == "interrupted":
                 return 130
-            return 0 if snapshot["completed"] else 1
+            if not snapshot["completed"]:
+                return 1
+            if args.command == "capture":
+                return 0
+        else:
+            path = args.snapshot
         report = enrich_snapshot(
-            args.snapshot, places_path=args.places,
+            path, places_path=args.places,
             max_reviews=args.max_reviews, language=args.language,
             richDetail=args.richDetail,
         )
