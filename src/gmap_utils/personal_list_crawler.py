@@ -217,7 +217,7 @@ def _capture(
 
 def enrich_snapshot(
     path: Path, *, places_path: Path = Path("places.json"),
-    max_reviews: int = 100, language: str = "en",
+    max_reviews: int = 70, language: str = "en",
     richDetail: bool = False, new_run: bool = False, run_id: str | None = None,
 ) -> dict[str, Any]:
     """Enrich in one resumable Apify run; see batch_enrichment.enrich_batch."""

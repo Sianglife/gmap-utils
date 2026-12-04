@@ -24,7 +24,7 @@ TAIPEI_DOME_URL = (
 def main() -> None:
     load_dotenv(Path(__file__).resolve().parents[1] / ".env", encoding="utf-8-sig")
     places = fetch_place_details(
-        [TAIPEI_DOME_URL], max_reviews=100, language="zh-TW"
+        [TAIPEI_DOME_URL], max_reviews=70, language="zh-TW"
     )
     print(json.dumps(places, ensure_ascii=False, indent=2))
     output_path = Path(__file__).resolve().with_suffix(".csv")

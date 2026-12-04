@@ -36,6 +36,7 @@ class PersonalListCrawlerTests(unittest.TestCase):
             LIST, output=self.folder / name, places_path=self.places, list_id=list_id,
         )
 
+
     def test_progress_is_saved_before_browser_continues(self):
         output = self.folder / "result.json"
         partial = self.folder / "result.partial.json"

@@ -82,6 +82,9 @@ class BatchTests(unittest.TestCase):
         self.client.actor.assert_called_once_with(ACTOR)
         self.client.actor.return_value.start.assert_called_once()
         self.assertEqual(self.input_urls(), [A, B])
+        self.assertEqual(
+            self.client.actor.return_value.start.call_args.kwargs["run_input"]["maxReviews"], 70,
+        )
         self.assertEqual(self.store.lookup(A)["placeId"], "a")
         self.assertEqual(self.store.lookup(B)["placeId"], "b")
         self.assertEqual(before, self.snapshot.read_bytes())
@@ -482,6 +485,9 @@ class BatchTests(unittest.TestCase):
             code = main(["enrich", str(self.snapshot), "--places", str(self.places)])
             self.assertEqual(code, 1)
             self.assertIn('"runId": "run-1"', stdout.getvalue())
+            self.assertEqual(
+                self.client.actor.return_value.start.call_args.kwargs["run_input"]["maxReviews"], 70,
+            )
             self.client.dataset.return_value.iterate_items.side_effect = lambda: iter([result(B)])
             code = main(["enrich", str(self.snapshot), "--places", str(self.places), "--new-run"])
             self.assertEqual(code, 0)

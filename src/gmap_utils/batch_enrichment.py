@@ -128,7 +128,7 @@ def _save_results(client: Any, state: dict[str, Any], store: PlaceStore, path: P
 
 
 def enrich_batch(
-    path: Path, *, places_path: Path, max_reviews: int = 100, language: str = "en",
+    path: Path, *, places_path: Path, max_reviews: int = 70, language: str = "en",
     richDetail: bool = False, new_run: bool = False, run_id: str | None = None,
 ) -> dict[str, Any]:
     """Batch uncached distinct URLs, or resume an existing run before filtering.

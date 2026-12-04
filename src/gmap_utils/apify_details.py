@@ -51,14 +51,14 @@ def fetch_place_details(
     map_urls: list[str],
     *,
     token: str | None = None,
-    max_reviews: int = 100,
+    max_reviews: int = 70,
     language: str = "en",
 ) -> list[dict[str, Any]]:
     """Fetch closure status, opening hours, scores, review counts, and reviews.
 
     Run ``compass/crawler-google-places`` for the supplied place URLs. Use
     ``token`` or the ``APIFY_TOKEN`` environment variable for authentication.
-    ``max_reviews`` limits reviews per place; set it to zero for details only.
+    ``max_reviews`` limits reviews per place (default: 70); set it to zero for details only.
 
     Return complete Apify records, including place identifiers and any available
     permanentlyClosed, temporarilyClosed, openingHours, totalScore, reviewsCount,

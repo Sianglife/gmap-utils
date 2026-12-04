@@ -26,7 +26,10 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--list-id", help="Update a previously imported list")
         command.add_argument("--headless", action="store_true")
     for command in (enrich, all_command):
-        command.add_argument("--max-reviews", type=int, default=100)
+        command.add_argument(
+            "--max-reviews", type=int, default=70,
+            help="Maximum reviews per place (default: 70; 0 for details only)",
+        )
         command.add_argument("--language", default="en")
         command.add_argument(
             "--richDetail", "--rich-detail", dest="richDetail", action="store_true",

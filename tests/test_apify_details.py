@@ -37,7 +37,7 @@ class FetchPlaceDetailsTests(unittest.TestCase):
                 "startUrls": [{"url": self.url}],
                 "scrapePlaceDetailPage": True,
                 "skipClosedPlaces": False,
-                "maxReviews": 100,
+                "maxReviews": 70,
                 "reviewsSort": "newest",
                 "language": "zh-TW",
             }
