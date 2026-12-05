@@ -7,6 +7,46 @@ from urllib.parse import urlsplit
 from apify_client import ApifyClient
 
 
+ACTOR = "compass/crawler-google-places"
+ACTOR_ID = "nwua9Gu5YrADL7ZDj"
+
+
+def place_details_input(map_urls: list[str], max_reviews: int, language: str) -> dict[str, Any]:
+    """Validate inputs shared by the direct fetch API and resumable batches."""
+    if not isinstance(map_urls, list):
+        raise ValueError("map_urls must be a list of Google Maps place URLs.")
+    if isinstance(max_reviews, bool) or not isinstance(max_reviews, int) or max_reviews < 0:
+        raise ValueError("max_reviews must be a non-negative integer.")
+    if not isinstance(language, str) or not language.strip():
+        raise ValueError("language must be a non-empty language code.")
+
+    urls: list[str] = []
+    for url in map_urls:
+        if not isinstance(url, str):
+            raise ValueError("Each place URL must be an HTTP or HTTPS URL.")
+        url = url.strip()
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("Each place URL must be an HTTP or HTTPS URL.")
+        urls.append(url)
+
+    return {
+        "startUrls": [{"url": url} for url in dict.fromkeys(urls)],
+        "scrapePlaceDetailPage": True,
+        "skipClosedPlaces": False,
+        "maxReviews": max_reviews,
+        "reviewsSort": "newest",
+        "language": language.strip(),
+    }
+
+
+def details_client(token: str | None = None, *, max_retries: int = 4) -> ApifyClient:
+    api_token = token if token is not None else os.environ.get("APIFY_TOKEN")
+    if not api_token or not api_token.strip():
+        raise ValueError("Set APIFY_TOKEN or pass token to fetch_place_details().")
+    return ApifyClient(token=api_token.strip(), max_retries=max_retries)
+
+
 def fetch_place_details(
     map_urls: list[str],
     *,
@@ -29,40 +69,11 @@ def fetch_place_details(
     missing credentials raises ValueError; unsuccessful runs raise RuntimeError.
     API and dataset errors propagate to the caller. Runs incur Apify charges.
     """
-    if not isinstance(map_urls, list):
-        raise ValueError("map_urls must be a list of Google Maps place URLs.")
-    if not map_urls:
+    if isinstance(map_urls, list) and not map_urls:
         return []
-    if isinstance(max_reviews, bool) or not isinstance(max_reviews, int) or max_reviews < 0:
-        raise ValueError("max_reviews must be a non-negative integer.")
-    if not isinstance(language, str) or not language.strip():
-        raise ValueError("language must be a non-empty language code.")
-
-    urls: list[str] = []
-    for url in map_urls:
-        if not isinstance(url, str):
-            raise ValueError("Each place URL must be an HTTP or HTTPS URL.")
-        url = url.strip()
-        parsed = urlsplit(url)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            raise ValueError("Each place URL must be an HTTP or HTTPS URL.")
-        urls.append(url)
-
-    api_token = token if token is not None else os.environ.get("APIFY_TOKEN")
-    if not api_token or not api_token.strip():
-        raise ValueError("Set APIFY_TOKEN or pass token to fetch_place_details().")
-
-    client = ApifyClient(token=api_token.strip())
-    run = client.actor("compass/crawler-google-places").call(
-        run_input={
-            "startUrls": [{"url": url} for url in dict.fromkeys(urls)],
-            "scrapePlaceDetailPage": True,
-            "skipClosedPlaces": False,
-            "maxReviews": max_reviews,
-            "reviewsSort": "newest",
-            "language": language.strip(),
-        }
-    )
+    run_input = place_details_input(map_urls, max_reviews, language)
+    client = details_client(token)
+    run = client.actor(ACTOR).call(run_input=run_input)
     # Client v2 returns dictionaries; v3 returns typed response models.
     if isinstance(run, dict):
         status = run.get("status")

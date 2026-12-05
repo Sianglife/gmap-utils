@@ -6,7 +6,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from .apify_details import fetch_place_details
+from .batch_enrichment import enrich_batch
 from .place_store import PlaceStore, file_lock, read_json, write_json
 from .selenium_list_crawler import ListItem, ListMetadata, fetch_list_urls
 
@@ -218,39 +218,10 @@ def _capture(
 def enrich_snapshot(
     path: Path, *, places_path: Path = Path("places.json"),
     max_reviews: int = 70, language: str = "en",
-    richDetail: bool = False,
+    richDetail: bool = False, new_run: bool = False, run_id: str | None = None,
 ) -> dict[str, Any]:
-    """Fetch distinct URLs, skipping cached details unless richDetail is true.
-
-    Only non-empty detail dictionaries are cached. Changing max_reviews or
-    language does not invalidate them; use richDetail to request a refresh.
-    Results remain associated with the locally requested URL, and the source
-    snapshot is not modified.
-    """
-    snapshot = read_json(path)
-    if snapshot.get("status") != "completed" or snapshot.get("completed") is not True:
-        raise ValueError("Apify enrichment requires a completed snapshot.")
-    store = PlaceStore(places_path)
-    if store.path == path.resolve():
-        raise ValueError("The snapshot and place store must use separate paths.")
-
-    urls = dict.fromkeys(item["googleMapsUrl"] for item in snapshot["items"])
-    errors = []
-    succeeded = 0
-    skipped = 0
-    for url in urls:
-        try:
-            if not richDetail:
-                place = store.lookup(url)
-                details = place.get("details") if place is not None else None
-                if isinstance(details, dict) and details:
-                    skipped += 1
-                    continue
-            records = fetch_place_details([url], max_reviews=max_reviews, language=language)
-            store.save_details(url, records)
-        except Exception as error:
-            errors.append({"googleMapsUrl": url, "message": str(error)})
-        else:
-            succeeded += 1
-    return {"succeeded": succeeded, "skipped": skipped,
-            "failed": len(errors), "errors": errors}
+    """Enrich in one resumable Apify run; see batch_enrichment.enrich_batch."""
+    return enrich_batch(
+        path, places_path=places_path, max_reviews=max_reviews, language=language,
+        richDetail=richDetail, new_run=new_run, run_id=run_id,
+    )

@@ -30,7 +30,7 @@ class FetchPlaceDetailsTests(unittest.TestCase):
         with patch.dict(os.environ, {"APIFY_TOKEN": "env-token"}):
             result = fetch_place_details([self.url, self.url], language="zh-TW")
         self.assertEqual(result, records)
-        self.client_class.assert_called_once_with(token="env-token")
+        self.client_class.assert_called_once_with(token="env-token", max_retries=4)
         self.client.actor.assert_called_once_with("compass/crawler-google-places")
         self.client.actor.return_value.call.assert_called_once_with(
             run_input={
@@ -47,7 +47,7 @@ class FetchPlaceDetailsTests(unittest.TestCase):
     def test_explicit_token_overrides_environment_and_reviews_can_be_disabled(self):
         with patch.dict(os.environ, {"APIFY_TOKEN": "env-token"}):
             fetch_place_details([self.url], token="explicit-token", max_reviews=0)
-        self.client_class.assert_called_once_with(token="explicit-token")
+        self.client_class.assert_called_once_with(token="explicit-token", max_retries=4)
         run_input = self.client.actor.return_value.call.call_args.kwargs["run_input"]
         self.assertEqual(run_input["maxReviews"], 0)
 

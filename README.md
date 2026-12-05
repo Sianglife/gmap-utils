@@ -253,7 +253,7 @@ Apify. Unknown URLs and records with missing, null, empty, or non-dictionary
 `details` are fetched. No specific detail fields are required for reuse.
 New Apify records are filtered to non-empty dictionaries before saving. Mixed
 results retain valid records; if none remain, that URL is reported as failed,
-its existing cache is preserved, and enrichment continues with the next URL.
+its existing cache is preserved, and other matched URL groups are still saved.
 Use `--richDetail` (alias
 `--rich-detail`) or `enrich_snapshot(path, richDetail=True)` to fetch every
 distinct URL. The first enrichment after capture populates placeholder details
@@ -269,8 +269,9 @@ Changing `--max-reviews` or `--language` alone does not refresh cached details.
 Add `--richDetail` to fetch them again with the new settings.
 
 Enrichment uses `APIFY_TOKEN` for requests and emits a JSON report containing
-`succeeded`, `skipped`, `failed`, and `errors`. Skips are not failures and need
-no Apify credentials. Duplicate URLs in one snapshot are processed only once.
+`succeeded`, `skipped`, `failed`, and `errors`. Batch reports also include `status`,
+`runId`, `datasetId`, `remoteStatus`, `statePath`, `diagnosticsPath`, and `unmatched`.
+Skips are not failures and need no Apify credentials. Duplicate URLs in one snapshot are processed only once.
 It leaves the source snapshot intact. Each place entry in the shared store
 keeps the observed URLs in `urls`, an optional `placeId`, and the most recent
 detail payload according to Apify's `scrapedAt`. A detail payload without a
@@ -279,3 +280,52 @@ usable timestamp does not replace one with a known timestamp.
 The CLI and `examples/apify_details.py` automatically load the project's root
 `.env`, regardless of the working directory. Existing process environment
 variables take priority. UTF-8 files with or without a BOM are supported.
+
+
+### One batch and recovery after interruption
+
+`enrich` (including the enrichment stage of `all`) submits all uncached distinct
+URLs together with one `startUrls` input and one actor start. Results are grouped
+only by exact `inputStartUrl`, never by response order or the output `url`.
+Unmatched non-empty records are saved in a diagnostic sidecar and make the batch
+partial. Valid groups are saved even when other groups fail or the remote run
+fails, is aborted, or times out. Source snapshots remain unchanged.
+
+An atomic `<snapshot>.apify.json` journal stores the request, settings and IDs.
+It is created **before** the paid start; automatic start retries are disabled.
+Ctrl+C exits locally with 130 and leaves the remote actor running. Run the same
+`enrich` command, with the same snapshot, store path, review limit, language and
+richDetail setting, to resume that run. Changed settings are rejected when
+resuming, even if some details have already been saved. Dataset download errors
+and local save failures retain the journal for another read/save attempt.
+
+```sh
+# Resume using the original settings (keep --richDetail if originally supplied):
+python main.py enrich list-next.json --language zh-TW
+# Explicitly authorize a new paid run after a known failed/partial batch:
+python main.py enrich list-next.json --language zh-TW --new-run
+# Force all distinct URLs into that new batch, including cached details:
+python main.py enrich list-next.json --language zh-TW --richDetail --new-run
+# Repair a start whose response was lost; actor and INPUT are verified first:
+python main.py enrich list-next.json --language zh-TW --run-id EXISTING_RUN_ID
+```
+
+An ambiguous start with no saved run ID blocks further starts, including
+`--new-run`; inspect Console and attach the verified existing ID. Completed
+successful batches may be refreshed with `--richDetail` alone, which starts a
+new run. Failed/partial batches require `--new-run` for another paid start,
+including when richDetail is set. It still respects the normal cache rules;
+without richDetail, an old non-empty detail payload counts as cached.
+Old journals and diagnostics are archived when a known batch is replaced.
+
+The recovery flags are available on `enrich`. After `all` is interrupted during
+Apify, use `enrich` on the completed snapshot with the original settings; `all`
+still refuses existing capture outputs. Selenium partial snapshots cannot be
+enriched. A batch with an unsuccessful remote status or unmatched records exits
+with 1 even if every input URL happened to yield usable details. No automatic
+extra run, split into per-URL runs, remote abort or resurrection is performed.
+
+See [the real Apify test procedure](spec/apify-batch-testing.md) for setup,
+commands, expected run counts, Ctrl+C recovery and explicit paid refresh checks.
+The direct `fetch_place_details()` API remains a one-call fetch without a
+recovery journal; use `enrich_snapshot()` for resumable batch orchestration.
