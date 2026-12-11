@@ -279,3 +279,100 @@ usable timestamp does not replace one with a known timestamp.
 The CLI and `examples/apify_details.py` automatically load the project's root
 `.env`, regardless of the working directory. Existing process environment
 variables take priority. UTF-8 files with or without a BOM are supported.
+
+## MongoDB export
+
+Install the project, then set `MONGODB_URI` and `MONGODB_DATABASE` in the project
+root `.env` or process environment. The database must be explicit; no default
+production database is selected. Existing environment variables take precedence.
+Export reads local JSON and never invokes Selenium or Apify.
+
+```sh
+python -m pip install -e .
+python export-mongo.py export list.json --places places.json
+python export-mongo.py full_dump_place --places places.json
+```
+
+Single-list export requires a completed capture snapshot and exports only its
+referenced places/reviews. `full_dump_place` exports all local places/reviews,
+leaving list metadata and membership collections unchanged. `--database NAME`
+overrides `MONGODB_DATABASE` on the standalone script.
+
+Append `--exportMongo` to `main.py capture`, `enrich`, or `all` to export at the
+end using the actual completed snapshot. Partial Apify failures still allow
+export of saved local data and retain the failed exit code. Incomplete captures
+and Ctrl+C do not trigger automatic export. A DB failure can be retried with the
+standalone script, without repeating capture or enrichment.
+
+```sh
+python main.py capture "PUBLIC_LIST_URL" -o list.json --exportMongo
+python main.py enrich list.json --exportMongo
+python main.py all "PUBLIC_LIST_URL" -o list-next.json --exportMongo
+```
+
+The database has `lists`, shared `places`, independent `reviews`, and one
+collection named for each `listId`. Memberships preserve each position (including
+repeated places) and reference a stable internal place ID. Merged duplicate
+places are retained as redirects, so old references resolve. Places are never
+deleted. Each list export stages immutable membership rows with a unique
+`listVersion`, then atomically publishes that version as `lists.publishedVersion`
+only while it still owns the lease. Membership `_id` values include the version;
+use `position` for the list position. The previous published membership version
+is removed during replacement, while places and previously collected reviews
+remain. A delayed writer can leave unpublished rows, but cannot change the
+published version or delete a successor's rows. Unpublished rows may remain
+after interrupted exports and are excluded from queries and membership counts.
+Legacy unversioned lists remain readable and migrate on their next export.
+
+`places.details` contains no review array; `reviewsCount` is the source's total
+and `storedReviewsCount` is the actual deduplicated DB total. Reviews retain raw
+publication time (`publishedAtDate` and `data`) and normalized `publishedAt` for
+DB sorting, separately from source `fetchedAt`. Identity is `(placeRef, reviewId)`.
+Missing review IDs remain in the local source and are reported as export errors;
+author/text matching is not used to guess an identity.
+
+Places compare `scrapedAt`, lists compare `capturedAt`, and reviews compare
+`fetchedAt`. Older payloads and empty details do not replace newer valid data;
+equal/unknown-time content conflicts retain the DB version and are reported.
+Repeated identical data is idempotent. Re-observing unchanged review content at
+a later source time advances its observation time, preventing an intermediate
+stale edit from being imported afterward. Unseen reviews can be added even if
+their parent place details are older than the DB version.
+
+The crawler now accumulates reviews from **all** valid Apify records and later
+fetches in a `reviews` field inside the same `places.json` place record. Entries
+contain `data`, `fetchedAt`, and, for new fetches, `sourceUrl`. Existing
+`details.reviews` is retained for compatibility and is also read by export; no
+new reviews JSON file is created. Old comments that were already discarded
+cannot be reconstructed. Source run finish time is carried as list metadata
+without modifying raw actor records; valid parent `scrapedAt` takes precedence.
+Legacy input without a reliable fetch time remains unknown rather than being
+stamped with export time.
+
+Writes are not a cross-collection transaction. Successful writes survive a
+failure; failed/writing lists are temporarily unavailable until export is rerun.
+Use `get_list_items(db, list_id)`, `resolve_place(db, place_ref)` and
+`get_reviews(db, place_ref, offset=0, limit=70)` from `gmap_utils.mongodb_export`
+for status-aware queries and redirect resolution. They also reject a concurrent
+change during a read. Raw DB queries must apply the same status and `canonical`
+filters. Raw membership queries must additionally select `listVersion` equal to
+the list's `publishedVersion` (missing/null for legacy lists), then recheck the
+list's completed status and metadata version, as `get_list_items` does.
+Counts are only authoritative when `reviewsCountStatus == "current"`.
+Per-list and per-place review leases expire after 30 seconds after a hard kill;
+version checks and uniqueness constraints reject conflicting writers. Retry
+after the active writer finishes or the lease expires.
+
+Exit codes are 0 for completed, 1 for partial/error/conflict, and 130 for
+interruption. A report separates places, reviews and items, with inserted,
+updated, skipped, conflicts and failed counts, plus list status. Oversized
+individual BSON documents are reported without truncation. Export leaves both
+source JSON files unchanged.
+
+See [the implementation plan](spec/mongodb-export-plan.md) and
+[MongoDB testing instructions](spec/mongodb-export-testing.md). To run the suite:
+
+```sh
+python -m pip install -e '.[test]'
+python -m unittest discover -s tests -v
+```

@@ -273,3 +273,44 @@ Q12、Q13 已依使用者答案定案並實作。離線測試涵蓋缺少、null
 - 只有擷取通過既有完整性檢查後，才將 `capture_list()` 實際回傳的快照路徑交給 `enrich_snapshot()`。擷取未完成或失敗時保留原本的 partial 輸出，不啟動 Apify；中斷沿用退出碼 130，其他失敗為 1，正常成功為 0。
 - 沿用 `.env` 自動載入與既有環境變數優先的設定。輸出先顯示擷取狀態與路徑，再列印 enrichment JSON 報告；原有獨立 `capture`、`enrich` 命令保留。
 - 離線測試驗證先後順序、實際輸出路徑、參數傳遞、兩種 richDetail 拼字及失敗時不啟動後續階段；未執行真實瀏覽器或 Apify 請求。
+
+## MongoDB export 規劃啟動（2026-12-04，訪談中）
+
+使用者要求回到 main，以 grill-me 研議 MongoDB export 實作 plan；本次僅規劃，不開始功能實作。現況查證、決策樹與第一輪待回答問題記錄於 `spec/mongodb-export-plan.md`。
+
+- Q22（已確認並擴充）：指定完成清單快照匯出其清單及引用地點；後續依 Q25 更正為 full_dump_place，僅更新全部本地 place。
+- Q23（已確認，取代原歷史建議）：本階段不保存歷史，資料庫只留最新版本。
+- Q24（已確認並修改）：提供獨立 export-mongo.py；main.py 可用 --exportMongo 在最後執行，觸發條件另行確認。
+- Q25（已確認更正）：MongoDB 有 lists、places 與每份清單的 [list_id] collection。入口 full_dump 更名 full_dump_place，僅將目前全部本地 place 更新至 DB，不處理全清單匯出。
+- Q26（已確認）：清單依 capturedAt、詳情依 scrapedAt 判斷新版；舊資料不覆蓋新資料，空詳情不清空 DB 有效詳情，DB 無該筆時可新增。
+- Q27（經 Q31 限縮）：不刪除僅限 places；清單項目移除直接刪除。
+- Q28（已確認）：允許匯出尚無詳情的有效最小地點紀錄。
+
+仍處於訪談規劃階段，未開始功能實作或連線寫入 MongoDB。
+
+- Q29（已確認）：兩份有效詳情無 scrapedAt，或時間相同但內容不同，保留 DB 內容並回報衝突，不直接覆蓋。
+- Q30（已確認）：lists 保存清單基本資料；places 保存共用詳情及穩定內部 ID；[list_id] 保存每項 URL、順序及地點引用，不複製詳情，重複地點仍保留各位置。
+- Q31（已確認更正）：清單項目移除直接刪除；僅 places 一律不刪除，避免丟失付費 Apify 資料。不採 active:false 建議。
+- Q32（已確認）：--exportMongo 支援 capture/enrich/all；完成快照可匯出，即使 Apify 部分失敗仍匯出本地有效資料並保留失敗退出碼。capture 未完成或 Ctrl+C 不自動匯出。
+- Q33（已確認）：MongoDB 保留成功寫入的 places 與清單項目，不回滾；清單標記匯出未完成，完成補齊後才恢復一般查詢。原 JSON 不改寫，重跑 export 可補齊且不重複新增。export 是獨立 DB 操作，不呼叫 Apify。
+
+- Q34（已同意並要求核對）：DB 同地點重複紀錄採主紀錄加保留轉向，須比較現有爬取 JSON 合併方式；程式查證結果已列於規劃文件。
+- Q35（已確認更正）：新增獨立 reviews collection，每筆 review 關聯 place；places 不內嵌 reviews，只記評論總數，查詢交 MongoDB。取消原不拆評論的建議。
+- Q36（已確認更正）：places 同時存 Google/Apify 實際總評論數與 DB 收錄評論數，不只保存其中之一。
+- Q37（已確認）：來源本次未包含的評論保留；同則評論更新內容，不保存編輯歷史。
+- Q38（已確認）：納入爬取端評論保存調整，避免多份 Apify 紀錄的評論在 export 前被整筆 details 選擇機制捨棄。
+- Q39（已確認）：full_dump_place 同步更新 places 與 reviews，仍不處理 lists/[list_id]。
+- Q40（已確認）：以邏輯地點加 reviewId 識別／去重。缺少 reviewId 的原始評論保存在本地並回報該筆無法匯出，不依作者或文字猜測；其他評論繼續。
+- Q41（已確認並補充）：評論依抓取時間判斷新舊，發布時間仍必須保存，不以 export 時間代替。
+- Q42（已確認更正）：本地評論仍保存在既有 places.json，不新增 reviews.json。累積保存需放在同檔各地點紀錄內，MongoDB 仍使用獨立 reviews collection。
+- Q39 已確認 full_dump_place 更新 places 與 reviews，不處理 lists/[list_id]。
+
+### MongoDB export 整合計畫
+
+Q22–Q42 需求已收斂；整合 schema、來源評論保存、寫入順序、介面、錯誤及驗收計畫已整理於 spec/mongodb-export-plan.md，待最後共同理解確認。本輪只完成規劃文件，未實作、未執行測試或寫入 MongoDB。
+
+使用者已確認 MongoDB 整合規劃，授權提交到新分支、開始實作、完成後開 draft PR。
+
+### MongoDB export 實作交付
+
+已在 codex/mongodb-export 依定案規劃實作；評論仍在 places.json 內累積，MongoDB 拆成 reviews，抓取時間與發布時間分離。驗收與需求／實作一致性檢查見 spec/mongodb-export-review.md，使用方式見 README 與 spec/mongodb-export-testing.md。本次不修改或合併仍開啟的批次 PR #4。
