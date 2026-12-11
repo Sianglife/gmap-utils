@@ -400,29 +400,36 @@ def _items(db, snapshot, captured_at, refs, token, report):
     list_id = snapshot["listId"]
     collection = db[list_id]
     collection.create_index("placeRef")
+    collection.create_index([("listVersion", ASCENDING), ("position", ASCENDING)])
+    owned = db.lists.find_one({"_id": list_id, "owner": token})
+    if owned is None:
+        raise ExportConflict("List export ownership lost; rerun export.")
+    # Each lease has its own immutable membership version. A stale writer can
+    # finish a write, but cannot modify the version published by its successor.
+    # None selects legacy rows that predate versioned memberships.
+    previous_version = owned.get("publishedVersion")
+    previous = {row["position"]: row for row in collection.find({"listVersion": previous_version})}
     for item in snapshot["items"]:
         _renew_list(db, list_id, token)
         fields = {"position": item["position"], "placeRef": refs[item["googleMapsUrl"]],
                   "googleMapsUrl": item["googleMapsUrl"], "note": item.get("note"),
                   "sourceCapturedAt": captured_at}
-        old = collection.find_one({"_id": item["position"]})
-        if old and timestamp(old.get("sourceCapturedAt")) and timestamp(old["sourceCapturedAt"]) > captured_at:
-            raise ExportConflict("A newer writer already updated this list item.")
+        old = previous.get(item["position"])
         if old:
             decision = "skip" if all(
                 (timestamp(old.get(k)) if k == "sourceCapturedAt" else old.get(k)) == v
                 for k, v in fields.items()
             ) else "update"
-            if decision == "update":
-                _cas(collection, old, fields)
         else:
-            collection.insert_one(_checked({"_id": item["position"], "version": 0, **fields}))
             decision = "insert"
+        collection.insert_one(_checked({"_id": f"{token}:{item['position']}", "version": 0,
+                                        "listVersion": token, **fields}))
         _change(report, "items", decision)
     _renew_list(db, list_id, token)
-    removed = collection.delete_many({"_id": {"$nin": [i["position"] for i in snapshot["items"]]},
-                                      "sourceCapturedAt": {"$lte": captured_at}})
-    report["items"]["deleted"] = removed.deleted_count
+    # Never delete every version except ours: ownership can change between the
+    # lease check and deletion. Only the previously observed version is retired.
+    collection.delete_many({"listVersion": previous_version})
+    report["items"]["deleted"] = len(set(previous) - {i["position"] for i in snapshot["items"]})
 
 
 def _export(places_path, snapshot_path=None, *, db=None, uri=None, database=None):
@@ -453,7 +460,8 @@ def _export(places_path, snapshot_path=None, *, db=None, uri=None, database=None
                 _items(db, snapshot, captured_at, refs, token, report)
                 metadata = {k: v for k, v in snapshot.items() if k not in {"items", "_id"}}
                 metadata.update(capturedAt=captured_at, snapshotHash=digest(snapshot), exportStatus="completed",
-                                owner=None, pendingCapturedAt=None, pendingHash=None, leaseUntil=None)
+                                publishedVersion=token, owner=None, pendingCapturedAt=None,
+                                pendingHash=None, leaseUntil=None)
                 _renew_list(db, snapshot["listId"], token)
                 outcome = db.lists.update_one({"_id": snapshot["listId"], "owner": token},
                                               {"$set": _checked(metadata), "$inc": {"version": 1}})
@@ -487,9 +495,11 @@ def get_list_items(db, list_id):
     metadata = db.lists.find_one({"_id": list_id})
     if not metadata or metadata.get("exportStatus") != "completed":
         raise ValueError("List export is incomplete; rerun export before querying.")
-    items = list(db[list_id].find().sort("position", ASCENDING))
+    items = list(db[list_id].find({"listVersion": metadata.get("publishedVersion")})
+                 .sort("position", ASCENDING))
     if db.lists.find_one({"_id": list_id, "exportStatus": "completed",
-                          "version": metadata["version"]}) is None:
+                          "version": metadata["version"],
+                          "publishedVersion": metadata.get("publishedVersion")}) is None:
         raise ExportConflict("List changed during query; retry after export completes.")
     return items
 

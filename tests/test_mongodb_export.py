@@ -35,9 +35,11 @@ class MongoExportTests(unittest.TestCase):
     def setUp(self):
         uri = os.environ.get('MONGODB_TEST_URI')
         self.client = MongoClient(uri, serverSelectionTimeoutMS=5000) if uri else mongomock.MongoClient()
-        self.db = self.client['gmap_export_test_' + uuid4().hex]
+        # Atlas limits database names to 38 bytes; retain an 80-bit random suffix.
+        self.db = self.client['gmap_export_test_' + uuid4().hex[:20]]
         self.addCleanup(self.client.close)
-        self.addCleanup(self.client.drop_database, self.db.name)
+        # readWrite permits dropping collections, but not necessarily dropDatabase.
+        self.addCleanup(self.cleanup_database)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -47,6 +49,10 @@ class MongoExportTests(unittest.TestCase):
         self.list_id = 'favorites'
         self.save()
         self.make_snapshot(A, B, A)
+
+    def cleanup_database(self):
+        for name in self.db.list_collection_names():
+            self.db.drop_collection(name)
 
     def save(self):
         write_json(self.places, {'listIds': [self.list_id], 'places': self.sources})
@@ -362,6 +368,92 @@ class MongoExportTests(unittest.TestCase):
             'leaseUntil': datetime.now(timezone.utc) - timedelta(seconds=1),
         }})
         self.assertEqual(self.export()['status'], 'completed')
+
+    def assert_expired_item_writer_cannot_pollute_newer_list(self, *new_urls):
+        self.make_snapshot(A)
+        collection_type = type(self.db[self.list_id])
+        original = collection_type.insert_one
+        resumed = False
+
+        def resume_after_takeover(collection, *args, **kwargs):
+            nonlocal resumed
+            if collection.name == self.list_id and not resumed:
+                resumed = True
+                # Pause after the old writer's lease check, immediately before insert.
+                self.db.lists.update_one({'_id': self.list_id}, {'$set': {
+                    'leaseUntil': datetime.now(timezone.utc) - timedelta(seconds=1),
+                }})
+                self.make_snapshot(*new_urls, when=T2)
+                newer = self.export()
+                self.assertEqual(newer['status'], 'completed', newer)
+                self.assertEqual([i['googleMapsUrl'] for i in get_list_items(self.db, self.list_id)],
+                                 list(new_urls))
+            return original(collection, *args, **kwargs)
+
+        with patch.object(collection_type, 'insert_one', new=resume_after_takeover):
+            stale = self.export()
+        self.assertTrue(resumed)
+        self.assertEqual(stale['status'], 'partial')
+        self.assertEqual(stale['items']['conflicts'], 1)
+        metadata = self.db.lists.find_one({'_id': self.list_id})
+        self.assertEqual(metadata['exportStatus'], 'completed')
+        self.assertEqual(metadata['capturedAt'].replace(tzinfo=timezone.utc),
+                         datetime.fromisoformat(T2))
+        self.assertEqual([i['googleMapsUrl'] for i in get_list_items(self.db, self.list_id)],
+                         list(new_urls))
+
+    def test_expired_item_insert_cannot_repopulate_newer_empty_list(self):
+        self.assert_expired_item_writer_cannot_pollute_newer_list()
+
+    def test_expired_item_insert_cannot_overwrite_newer_position(self):
+        self.assert_expired_item_writer_cannot_pollute_newer_list(B)
+
+    def test_expired_cleanup_cannot_delete_newer_published_members(self):
+        self.export()
+        self.make_snapshot(A, when=T2)
+        collection_type = type(self.db[self.list_id])
+        original = collection_type.delete_many
+        resumed = False
+
+        def resume_after_takeover(collection, *args, **kwargs):
+            nonlocal resumed
+            if collection.name == self.list_id and not resumed:
+                resumed = True
+                self.db.lists.update_one({'_id': self.list_id}, {'$set': {
+                    'leaseUntil': datetime.now(timezone.utc) - timedelta(seconds=1),
+                }})
+                self.make_snapshot(B, when=T3)
+                self.assertEqual(self.export()['status'], 'completed')
+            return original(collection, *args, **kwargs)
+
+        with patch.object(collection_type, 'delete_many', new=resume_after_takeover):
+            stale = self.export()
+        self.assertTrue(resumed)
+        self.assertEqual(stale['items']['conflicts'], 1)
+        items = get_list_items(self.db, self.list_id)
+        self.assertEqual([i['googleMapsUrl'] for i in items], [B])
+        metadata = self.db.lists.find_one({'_id': self.list_id})
+        self.assertEqual(metadata['exportStatus'], 'completed')
+        self.assertEqual(items[0]['listVersion'], metadata['publishedVersion'])
+
+    def test_legacy_members_remain_readable_and_migrate_on_export(self):
+        self.export()
+        collection = self.db[self.list_id]
+        legacy = list(collection.find())
+        collection.delete_many({})
+        for item in legacy:
+            item['_id'] = item['position']
+            item.pop('listVersion')
+            collection.insert_one(item)
+        self.db.lists.update_one({'_id': self.list_id}, {'$unset': {'publishedVersion': ''}})
+        self.assertEqual([i['googleMapsUrl'] for i in get_list_items(self.db, self.list_id)], [A, B, A])
+        report = self.export()
+        self.assertEqual(report['status'], 'completed', report)
+        self.assertEqual(report['items']['skipped'], 3)
+        self.assertEqual(collection.count_documents({}), 3)
+        metadata = self.db.lists.find_one({'_id': self.list_id})
+        self.assertEqual([i['googleMapsUrl'] for i in get_list_items(self.db, self.list_id)], [A, B, A])
+        self.assertTrue(all(i['listVersion'] == metadata['publishedVersion'] for i in collection.find()))
 
     def test_invalid_sources_fail_before_creating_collections(self):
         for list_id in ['places', 'reviews', 'lists', 'system.bad', '$bad', 'bad.name']:

@@ -15,7 +15,7 @@ python -m unittest discover -s tests -v
 
 ## 真實 MongoDB 契約測試
 
-準備可連線的專用測試 MongoDB（單機或 Atlas），帳號可建立集合與索引、讀寫及刪除測試資料庫。測試使用隨機的 `gmap_export_test_*` database，結束時刪除本輪建立的 database；不要以正式權限不明的連線執行。
+準備可連線的專用測試 MongoDB（單機或 Atlas），帳號可在測試資料庫建立集合與索引、讀寫、列出及刪除集合。測試使用隨機的 `gmap_export_test_*` database，名稱不超過 Atlas 的 38 bytes 限制；結束時逐一刪除本輪測試集合，不需要 `dropDatabase` 權限。不要以正式權限不明的連線執行。
 
 POSIX shell：
 
@@ -32,6 +32,10 @@ Remove-Item Env:MONGODB_TEST_URI
 ```
 
 此測試實際驗證部分唯一索引、nullable placeId、地點轉向、評論去重與兩種計數、成員刪除、舊版保護、中斷／部分寫入修復、lease 與 compare-and-set；測試過程的錯誤由 fault injection 重現，資料實際寫進 MongoDB。
+
+清單租約回歸測試會在舊程序通過租約檢查後、實際插入或刪除前，模擬租約到期，讓新程序完成新版匯入，再恢復舊程序。驗證新版空清單不會混入舊項目、新版相同位置不受覆寫、舊程序清理不會刪除新版成員。另驗證無版本的既有清單可讀取並於重跑時遷移。這些測試不需要 sleep，也可套用於真實 MongoDB。
+
+清單成員依 `listVersion` 隔離，`lists.publishedVersion` 指定已發布版本。驗收及計數請用 `get_list_items`，或只計算該版本的成員；中斷程序可能留下未發布的資料列，不能直接以整個集合的數量代表目前清單。
 
 ## 手動 CLI 驗收：不爬取
 

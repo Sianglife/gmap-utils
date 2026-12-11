@@ -314,8 +314,15 @@ The database has `lists`, shared `places`, independent `reviews`, and one
 collection named for each `listId`. Memberships preserve each position (including
 repeated places) and reference a stable internal place ID. Merged duplicate
 places are retained as redirects, so old references resolve. Places are never
-deleted. Newer lists directly remove obsolete membership rows, while places and
-previously collected reviews remain.
+deleted. Each list export stages immutable membership rows with a unique
+`listVersion`, then atomically publishes that version as `lists.publishedVersion`
+only while it still owns the lease. Membership `_id` values include the version;
+use `position` for the list position. The previous published membership version
+is removed during replacement, while places and previously collected reviews
+remain. A delayed writer can leave unpublished rows, but cannot change the
+published version or delete a successor's rows. Unpublished rows may remain
+after interrupted exports and are excluded from queries and membership counts.
+Legacy unversioned lists remain readable and migrate on their next export.
 
 `places.details` contains no review array; `reviewsCount` is the source's total
 and `storedReviewsCount` is the actual deduplicated DB total. Reviews retain raw
@@ -348,7 +355,10 @@ Use `get_list_items(db, list_id)`, `resolve_place(db, place_ref)` and
 `get_reviews(db, place_ref, offset=0, limit=70)` from `gmap_utils.mongodb_export`
 for status-aware queries and redirect resolution. They also reject a concurrent
 change during a read. Raw DB queries must apply the same status and `canonical`
-filters. Counts are only authoritative when `reviewsCountStatus == "current"`.
+filters. Raw membership queries must additionally select `listVersion` equal to
+the list's `publishedVersion` (missing/null for legacy lists), then recheck the
+list's completed status and metadata version, as `get_list_items` does.
+Counts are only authoritative when `reviewsCountStatus == "current"`.
 Per-list and per-place review leases expire after 30 seconds after a hard kill;
 version checks and uniqueness constraints reject conflicting writers. Retry
 after the active writer finishes or the lease expires.
