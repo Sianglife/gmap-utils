@@ -28,6 +28,43 @@ The Python package is in `src/gmap_utils/`. Current decisions and pending work
 are in [`spec/decisions.md`](spec/decisions.md); `spec/plan.md` is the original
 planning background.
 
+## Desktop GUI
+
+From the repository root, install the optional Qt dependency and launch:
+
+```sh
+python -m pip install -e ".[gui]"
+python GUI.py
+python GUI.py --workspace "PATH_TO_LOCAL_DATA"
+```
+
+Requires Python 3.10+ and a desktop session. The CLI does not require Qt.
+The GUI uses PySide6 / Qt Widgets; it is currently delivered as a source entry
+point, without an installer. Platform acceptance is prioritized Windows, macOS,
+then Linux. Windows/macOS and a visible desktop have not yet been verified.
+
+Select a data directory containing `places.json` and list snapshots, or override
+the individual paths. The four pages provide:
+
+- **爬取**: capture / enrich / all, with the existing CLI options and defaults.
+  `richDetail` starts unchecked; changing the review limit alone reuses cached
+  details. Crawling saves JSON; MongoDB export is a separate explicit action.
+- **所有地點 / 所有清單**: read-only local search, snapshot versions, clickable
+  list/place relationships and back navigation. Local reviews display 70 first,
+  then load more saved data. Browsing never starts Apify.
+- **匯出**: JSON → MongoDB for one completed snapshot and its referenced
+  places/reviews, or `full_dump_place` for all places/reviews without modifying
+  lists. Configure `MONGODB_URI` / `MONGODB_DATABASE` as described below; the GUI
+  displays a masked target and permits an explicit database override.
+
+Crawl and export share one background task slot. **安全停止** waits for the
+current request to return, saves successful results and cleans up. Closing
+during a task defaults to stopping safely before closing; it can take time.
+Source/view preferences are remembered, credentials and `richDetail` are not.
+
+See [GUI testing and actual-use instructions](gui/TESTING.md),
+[the approved plan](gui/PLAN.md) and [the implementation review](gui/REVIEW.md).
+
 ## Fetch place details
 
 Set your Apify API token in PowerShell:

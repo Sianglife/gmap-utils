@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 
 from apify_client import ApifyClient
 
+from .operation import DEFAULT_MAX_REVIEWS
+
 
 class ObservedRecords(list):
     """A list with source observation metadata; raw actor records stay unchanged."""
@@ -20,7 +22,7 @@ def fetch_place_details(
     map_urls: list[str],
     *,
     token: str | None = None,
-    max_reviews: int = 70,
+    max_reviews: int = DEFAULT_MAX_REVIEWS,
     language: str = "en",
 ) -> list[dict[str, Any]]:
     """Fetch closure status, opening hours, scores, review counts, and reviews.

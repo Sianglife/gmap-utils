@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .apify_details import fetch_place_details
+from .operation import DEFAULT_MAX_REVIEWS, check_cancelled, operation_control, progress
 from .place_store import PlaceStore, file_lock, read_json, write_json
 from .selenium_list_crawler import ListItem, ListMetadata, fetch_list_urls
 
@@ -22,6 +23,17 @@ def _valid_url(value: str | None) -> bool:
 
 
 def capture_list(
+    list_url: str, *, output: Path | None = None,
+    places_path: Path = Path("places.json"), list_id: str | None = None,
+    headless: bool = False, cancel_requested=None, on_progress=None,
+) -> Path:
+    """Capture with optional cooperative controls; default CLI behavior is unchanged."""
+    with operation_control(cancel_requested, on_progress):
+        return _capture_list(list_url, output=output, places_path=places_path,
+                             list_id=list_id, headless=headless)
+
+
+def _capture_list(
     list_url: str,
     *,
     output: Path | None = None,
@@ -105,10 +117,13 @@ def _capture(
         )
         if status != "completed":
             write_json(partial, snapshot)
+        progress("capture", path=str(partial), status=status, expected=expected,
+                 processed=discovered, succeeded=succeeded, failed=failed)
 
     checkpoint("running")
     terminal_status = None
     try:
+        check_cancelled()
         if _valid_url(list_url):
             events = iter(fetch_list_urls(list_url, headless=headless))
             try:
@@ -183,6 +198,7 @@ def _capture(
                     else:
                         raise TypeError(f"Unexpected Selenium event: {type(event).__name__}")
                     checkpoint("running")
+                    check_cancelled()
             finally:
                 close = getattr(events, "close", None)
                 if close is not None:
@@ -217,7 +233,17 @@ def _capture(
 
 def enrich_snapshot(
     path: Path, *, places_path: Path = Path("places.json"),
-    max_reviews: int = 70, language: str = "en",
+    max_reviews: int = DEFAULT_MAX_REVIEWS, language: str = "en",
+    richDetail: bool = False, cancel_requested=None, on_progress=None,
+) -> dict[str, Any]:
+    with operation_control(cancel_requested, on_progress):
+        return _enrich_snapshot(path, places_path=places_path, max_reviews=max_reviews,
+                                language=language, richDetail=richDetail)
+
+
+def _enrich_snapshot(
+    path: Path, *, places_path: Path = Path("places.json"),
+    max_reviews: int = DEFAULT_MAX_REVIEWS, language: str = "en",
     richDetail: bool = False,
 ) -> dict[str, Any]:
     """Fetch distinct URLs, skipping cached details unless richDetail is true.
@@ -238,13 +264,18 @@ def enrich_snapshot(
     errors = []
     succeeded = 0
     skipped = 0
-    for url in urls:
+    for index, url in enumerate(urls, 1):
+        check_cancelled()
+        progress("enrich", processed=index - 1, expected=len(urls), status="processing",
+                 succeeded=succeeded, skipped=skipped, failed=len(errors))
+        check_cancelled()
         try:
             if not richDetail:
                 place = store.lookup(url)
                 details = place.get("details") if place is not None else None
                 if isinstance(details, dict) and details:
                     skipped += 1
+                    progress("enrich", processed=index, expected=len(urls), status="cached")
                     continue
             records = fetch_place_details([url], max_reviews=max_reviews, language=language)
             store.save_details(url, records)
@@ -252,5 +283,7 @@ def enrich_snapshot(
             errors.append({"googleMapsUrl": url, "message": str(error)})
         else:
             succeeded += 1
+        progress("enrich", processed=index, expected=len(urls), status="saved",
+                 succeeded=succeeded, skipped=skipped, failed=len(errors))
     return {"succeeded": succeeded, "skipped": skipped,
             "failed": len(errors), "errors": errors}

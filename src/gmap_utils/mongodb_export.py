@@ -11,6 +11,7 @@ from bson import BSON, ObjectId
 from pymongo import ASCENDING, MongoClient
 
 from .place_store import read_json
+from .operation import OperationCancelled, check_cancelled, operation_control, progress
 from .review_data import accumulate, digest, review_entries, revision, timestamp
 
 MAX_BSON = 16 * 1024 * 1024
@@ -253,21 +254,29 @@ def _reviews(db, root, family, source, report):
 
 def _reviews_body(db, root, family, source, report, writer):
     family_ids = [p["_id"] for p in family]
-    for entry in accumulate(review_entries(source)):
+    entries = accumulate(review_entries(source))
+    progress("reviews", status="writing", processed=0, expected=len(entries))
+    for index, entry in enumerate(entries, 1):
+        check_cancelled()
         try:
             _review(db, root["_id"], entry["data"], entry.get("fetchedAt"), report, writer)
         except Exception as error:
             _error(report, "reviews", entry["data"].get("reviewId", "missing ID"), error,
                    place_ref=root["_id"])
+        if index % 50 == 0 or index == len(entries):
+            progress("reviews", status="writing", processed=index, expected=len(entries))
     # Resume interrupted merges: retained duplicate places/reviews remain readable.
     for old in list(db.reviews.find({"placeRef": {"$in": family_ids}, "canonical": True})):
         if old["placeRef"] == root["_id"]:
             continue
+        check_cancelled()
         try:
             target = _review(db, root["_id"], old["data"], old.get("fetchedAt"), report, writer)
             _cas(db.reviews, old, {"canonical": False, "mergedInto": target})
         except Exception as error:
             _error(report, "reviews", old.get("reviewId"), error, place_ref=root["_id"])
+    progress("reviews", status="counting")
+    check_cancelled()
     before = db.places.find_one({"_id": root["_id"]})
     totals = list(db.reviews.aggregate([
         {"$match": {"placeRef": {"$in": family_ids}, "canonical": True}},
@@ -409,7 +418,9 @@ def _items(db, snapshot, captured_at, refs, token, report):
     # None selects legacy rows that predate versioned memberships.
     previous_version = owned.get("publishedVersion")
     previous = {row["position"]: row for row in collection.find({"listVersion": previous_version})}
-    for item in snapshot["items"]:
+    progress("items", status="writing", processed=0, expected=len(snapshot["items"]))
+    for index, item in enumerate(snapshot["items"], 1):
+        check_cancelled()
         _renew_list(db, list_id, token)
         fields = {"position": item["position"], "placeRef": refs[item["googleMapsUrl"]],
                   "googleMapsUrl": item["googleMapsUrl"], "note": item.get("note"),
@@ -425,19 +436,25 @@ def _items(db, snapshot, captured_at, refs, token, report):
         collection.insert_one(_checked({"_id": f"{token}:{item['position']}", "version": 0,
                                         "listVersion": token, **fields}))
         _change(report, "items", decision)
+        if index % 50 == 0 or index == len(snapshot["items"]):
+            progress("items", status="writing", processed=index, expected=len(snapshot["items"]))
     _renew_list(db, list_id, token)
     # Never delete every version except ours: ownership can change between the
     # lease check and deletion. Only the previously observed version is retired.
+    check_cancelled()
     collection.delete_many({"listVersion": previous_version})
     report["items"]["deleted"] = len(set(previous) - {i["position"] for i in snapshot["items"]})
 
 
 def _export(places_path, snapshot_path=None, *, db=None, uri=None, database=None):
+    check_cancelled()
+    progress("export", status="validating")
     places = _load_places(places_path)
     snapshot = None
     if snapshot_path is not None:
         snapshot, captured_at, places = _snapshot(snapshot_path, places)
     report = _report()
+    check_cancelled()
     with _connection(db, uri, database) as database_handle:
         db = database_handle
         ensure_indexes(db)
@@ -446,7 +463,10 @@ def _export(places_path, snapshot_path=None, *, db=None, uri=None, database=None
             if snapshot:
                 token, report["listStatus"] = _begin_list(db, snapshot, captured_at)
             refs = {}
-            for source in places:
+            for index, source in enumerate(places, 1):
+                check_cancelled()
+                progress("export", status="writing", processed=index - 1, expected=len(places), report=report)
+                check_cancelled()
                 if token:
                     _renew_list(db, snapshot["listId"], token)
                 try:
@@ -456,8 +476,11 @@ def _export(places_path, snapshot_path=None, *, db=None, uri=None, database=None
                     _reviews(db, root, family, source, report)
                 except Exception as error:
                     _error(report, "places", source["urls"][0], error)
+            check_cancelled()
             if token and not report["errors"]:
                 _items(db, snapshot, captured_at, refs, token, report)
+                progress("items", status="publishing")
+                check_cancelled()
                 metadata = {k: v for k, v in snapshot.items() if k not in {"items", "_id"}}
                 metadata.update(capturedAt=captured_at, snapshotHash=digest(snapshot), exportStatus="completed",
                                 publishedVersion=token, owner=None, pendingCapturedAt=None,
@@ -468,6 +491,9 @@ def _export(places_path, snapshot_path=None, *, db=None, uri=None, database=None
                 if outcome.matched_count != 1:
                     raise ExportConflict("List ownership changed before completion.")
                 report["listStatus"] = "completed"
+        except OperationCancelled as error:
+            error.result = report
+            raise
         except Exception as error:
             _error(report, "items", snapshot["listId"] if snapshot else "export", error)
         finally:
@@ -480,15 +506,20 @@ def _export(places_path, snapshot_path=None, *, db=None, uri=None, database=None
                     _error(report, "items", snapshot["listId"], RuntimeError(
                         f"List cleanup failed ({type(error).__name__}); writing remains incomplete."))
                 report["listStatus"] = "failed"
+    progress("export", status=report["status"], processed=len(places), expected=len(places), report=report)
     return report
 
 
-def export_snapshot(snapshot: Path, *, places_path=Path("places.json"), db=None, uri=None, database=None):
-    return _export(places_path, snapshot, db=db, uri=uri, database=database)
+def export_snapshot(snapshot: Path, *, places_path=Path("places.json"), db=None, uri=None, database=None,
+                    cancel_requested=None, on_progress=None):
+    with operation_control(cancel_requested, on_progress):
+        return _export(places_path, snapshot, db=db, uri=uri, database=database)
 
 
-def full_dump_place(places_path=Path("places.json"), *, db=None, uri=None, database=None):
-    return _export(places_path, db=db, uri=uri, database=database)
+def full_dump_place(places_path=Path("places.json"), *, db=None, uri=None, database=None,
+                    cancel_requested=None, on_progress=None):
+    with operation_control(cancel_requested, on_progress):
+        return _export(places_path, db=db, uri=uri, database=database)
 
 
 def get_list_items(db, list_id):

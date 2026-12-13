@@ -1,6 +1,6 @@
 # Desktop GUI 整合實作計畫
 
-狀態：Q43–Q52 已逐輪確認，整合計畫已收斂，待最後共同理解確認。匯出頁為 JSON → MongoDB，沿用既有 exporter；爬取與匯出共用一個互斥的背景任務槽。PR #6 目前是規劃 draft；尚未建立可執行 GUI、安裝 Qt 或執行 GUI 驗收。本次不以空殼 GUI.py 宣稱功能完成。
+狀態：Q43–Q52 已確認；使用者於 2026-12-13 指示「按照計畫實作」，已依本計畫完成程式並更新 Draft PR #6。匯出頁為 JSON → MongoDB，沿用既有 exporter；爬取與匯出共用一個互斥背景任務槽。Linux offscreen Qt、子程序與本地真實 MongoDB 已驗證；Windows／macOS 與可見桌面驗收尚未執行。實際覆蓋與限制見 [REVIEW.md](REVIEW.md)，操作與平台驗收見 [TESTING.md](TESTING.md)。
 
 ## 1. 目標與已確認決策
 
@@ -22,7 +22,7 @@ Q51 明確變更原先「GUI 暫不處理 MongoDB」界線：新增匯出頁將�
 
 規劃分支已同步 main `ab59bba`。PR #5 已合併，本地 places.json 包含累積 reviews；PR #4（批次）仍未合併，不能假設 main 已有 run journal、--new-run 或 --run-id。實作／合併前須依當時 main 再檢查。
 
-- capture_list、enrich_snapshot 目前沒有 progress callback 或 cancel token；GUI 的即時事件與安全停止需要在共用後端補可選 hooks，不只是把既有同步函式塞進 thread。
+- 基底 main 的 capture_list、enrich_snapshot 沒有 progress callback 或 cancel token；本 PR 已在共用後端增加可選 cancel_requested／on_progress hooks，exporter 亦沿用同一控制範圍。未傳入時保留 CLI 行為。
 - capture 會原子更新 partial.json；enrich 會逐 URL 保存成功結果，但現有 stdout 報告只在階段結束後產生。
 - QThread.quit/requestInterruption 不能中斷不檢查 token 的同步工作；強殺 thread／process 不保證 Python finally、Selenium quit 或最新狀態落盤。
 - Windows 的一般 process terminate 不等同 KeyboardInterrupt，因此停止設計不依賴 POSIX signal 或強制結束。
@@ -63,7 +63,7 @@ Q51 明確變更原先「GUI 暫不處理 MongoDB」界線：新增匯出頁將�
 - places 不刪除；評論不因本次來源未出現就刪除；新版清單移除的成員直接刪除，屬單清單更新。
 - 保留部分成功寫入，不跨 collections 回滾。本次寫入未完成時不可宣稱該版本已完整匯出，發布／查詢狀態沿用後端規則，成功重跑補齊；full_dump_place 不改既有清單狀態。
 - 只讀來源 JSON，匯出不改寫來源、不呼叫 Selenium/Apify。需要更多評論時仍要回爬取頁手動啟動。
-- 匯出也採合作式安全停止：待當前 DB 請求返回，在安全邊界保留已寫成果、清理連線與 lease，再結束。沿用 Q33/Q47/Q49，不將強殺當回滾；需要在 exporter 補可選停止／進度 hooks。
+- 匯出也採合作式安全停止：待當前 DB 請求返回，在安全邊界保留已寫成果、清理連線與 lease，再結束。沿用 Q33/Q47/Q49，不將強殺當回滾；exporter 已補可選停止／進度 hooks。
 - 依 Q52，爬取／匯出互斥：任一任務執行或停止中，兩頁的開始按鈕都不能建立第二個任務；資料瀏覽仍可使用。
 
 ### 所有地點與地點詳情
@@ -175,12 +175,13 @@ GUI.py                    # root launcher，只負責啟動 gui.app
    __init__.py
    app.py                 # QApplication、啟動及偏好設定
    main_window.py         # 導覽、返回上下文、安全關閉
-   pages/                 # 任務、匯出、地點、清單、詳情與評論
+   pages/jobs.py          # 爬取／匯出表單；地點、清單、詳情與評論組裝於 main_window
    models/                # Qt 表格／檢視模型
    repository.py          # JSON、版本選取、評論與雙向關聯
    tasks.py               # 爬取／匯出 QProcess 管理與任務狀態
    worker.py              # 爬取／匯出後端 worker，不建立 QApplication
-   protocol.py            # 工作設定及事件訊息
+   protocol.py            # 工作設定驗證
+   loading.py             # 背景 JSON 載入
    PLAN.md
 ```
 
