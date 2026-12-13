@@ -22,15 +22,33 @@
 - 雙向導覽應在載入時建立反向索引，用 URL 別名及已知 placeId 關聯；不能只按快照 placeId 或地點名稱猜測。
 - 既有停止主要由 KeyboardInterrupt 處理。GUI 執行／停止策略尚需配合作業系統與實際 worker 介面確認，不可把強殺 QThread 當成安全取消。
 
-## 第一輪未決事項
+## 第一輪決策（已確認）
 
 | 問題 | 前置條件 | 狀態 | 建議／理由（非定案） |
 | --- | --- | --- | --- |
-| Q43 所有資料的來源範圍 | GUI 不使用 Mongo；places.json 無完整清單內容 | 待回答 | 選資料工作目錄，讀 places.json 並掃描清單 JSON，也可分別指定路徑；所屬清單只代表已載入本地資料，不宣稱是 Maps 帳號的全部收藏。 |
-| Q44 同 listId 多份快照 | 現有 capture 每次輸出獨立檔 | 待回答 | 每個 listId 以最新完成版為主要檢視，另外切換舊／未完成快照；反向所屬清單預設依最新完成版，不把已移除的歷史關係當目前關係。 |
-| Q45 主要驗收 OS | 桌面啟動、安裝及取消具平台差異 | 待回答 | 請使用者指定 Windows／Linux／macOS；主驗收平台決定停止任務與安裝驗證的優先順序。 |
+| Q43 所有資料的來源範圍 | GUI 不使用 Mongo；places.json 無完整清單內容 | 已確認 | 選資料工作目錄，讀 places.json 並掃描清單 JSON，也可分別指定路徑；所屬清單只代表已載入本地資料，不宣稱是 Maps 帳號的全部收藏。 |
+| Q44 同 listId 多份快照 | 現有 capture 每次輸出獨立檔 | 已確認 | 每個 listId 以 capturedAt 最新完成版為主要檢視，另外切換舊／未完成快照；反向所屬清單預設依最新完成版，不把已移除的歷史關係當目前關係。 |
+| Q45 主要驗收 OS | 桌面啟動、安裝及取消具平台差異 | 已確認 | 使用者指定優先順序 Windows > macOS > Linux；依此安排跨平台設計與驗收，Linux 實測不能代替 Windows／macOS 驗收。 |
 
 依答案再展開：執行中操作／取消／關閉視窗、缺失與損壞來源、資料刷新、詳細頁展示及必要驗收。只有會改變使用者可見行為的歧義再問，不逐一詢問 widget 或模組命名。
+
+## 執行／停止的已查證限制
+
+- 目前後端沒有 progress callback 或 cancel token；capture 可從原子寫入的 partial.json 觀察最近檢查點，enrich 只有結束報告。
+- QThread.quit/requestInterruption 不能自行中斷目前同步函式。強制終止 thread 不保證 JSON、file lock 或 Selenium 清理。
+- Windows 無法把一般子程序 terminate 等同 CLI KeyboardInterrupt；規劃不能承諾跨平台強殺也有正常清理。
+- 建議由獨立 worker process 執行共用後端，以 Qt 訊息／事件更新視窗，另加入合作式停止檢查；不能為 GUI 複製一套後端完成／快取規則。此為實作方向，任務併行與停止行為待 Q46/Q47 定案。
+- PR #4 的遠端 run journal 尚屬未合併能力，不能先承諾 GUI 已可顯示 run ID 或接續 run。Apify 遠端取消也不是既有本機停止的行為。
+
+## 第二輪未決事項
+
+| 問題 | 前置條件 | 狀態 | 建議（尚未定案） |
+| --- | --- | --- | --- |
+| Q46 任務是否可併行 | Q45 Windows 優先，GUI 需保持可操作 | 待回答 | 背景執行，每次一個爬取任務；任務中仍可檢視地點／清單，但不再啟動第二個任務。避免同一工作目錄多個任務互相更新。 |
+| Q47 停止任務 | 既有後端沒有合作式停止 hooks，強殺無清理保證 | 待回答 | 提供合作式停止：按下後顯示停止中，於安全檢查點保存結果並結束，不再開始後續工作。正在等待的瀏覽器／API 請求可能要返回才能停止，不承諾立即完成；不強制終止程序，也不另外取消遠端 Apify run。 |
+| Q48 地點詳情是否包含評論檢視 | 地點詳情已有 legacy reviews；PR #5 另有累積格式 | 待回答 | 首版包含評論唯讀列表，顯示評分、文字及來源可取得的發布時間；相容當時 main 已存在的 JSON 格式，不加入評論編輯或 MongoDB 查詢。 |
+
+關閉視窗時的處理依 Q46/Q47 答案下一輪確認，不先假設停止行為已被接受。
 
 ## 初步畫面草案
 
@@ -62,7 +80,7 @@ flowchart LR
 | --output | capture、all | 未指定時由現有 capture 產生獨立檔名；不得默默覆蓋既有檔 |
 | --list-id | capture、all | 選填；明確沿用已匯入的 listId |
 | --headless | capture、all | false，預設可見瀏覽器 |
-| --places | 全部 | places.json，GUI 路徑如何解析依 Q43 定案 |
+| --places | 全部 | 預設為選定資料工作目錄內的 places.json，可另指定 |
 | --max-reviews | enrich、all | 70；0 表示不抓評論 |
 | --language | enrich、all | en，可由使用者指定 |
 | --richDetail | enrich、all | false；只有明確開啟才重新取得已有詳情 |
