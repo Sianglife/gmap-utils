@@ -347,3 +347,8 @@ Q22–Q42 需求已收斂；整合 schema、來源評論保存、寫入順序、
 - 已建立根目錄 GUI.py、gui/ 下的 PySide6 四頁 GUI、本地雙向導覽與評論瀏覽、單一 QProcess 任務槽及合作式停止／預設安全關閉。核心後端新增可選控制 hooks，不引入 Qt 依賴。
 - 匯出頁明確呼叫既有 export_snapshot／full_dump_place，不從爬取頁自動寫 MongoDB，亦不從瀏覽／評論載入觸發 Apify。
 - 實作與設計逐項核對見 gui/REVIEW.md；測試與手動驗收方式見 gui/TESTING.md。Linux offscreen 與本地真實 MongoDB 可證明的範圍，與未執行的 Windows／macOS／可見桌面及付費爬取驗收分開記錄；PR 保持 draft。
+
+### GUI 淺色文字配色修正（2026-12-13）
+
+- Q53 的跟隨系統深／淺色提案暫不採用；使用者明確要求先修正目前淺色模式。
+- 使用者指定一般 QLabel（例如「資料工作目錄」）為黑色，已於 gui/app.py 的 STYLE 加入 color: #000000；既有 appTitle／pageTitle 的專屬標題色保留。

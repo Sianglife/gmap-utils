@@ -13,6 +13,7 @@ from .main_window import MainWindow
 
 STYLE = '''
 QMainWindow { background: #f4f6f8; }
+QLabel { color: #000000; }
 QLabel#appTitle { color: #153b42; font-size: 25px; font-weight: 700; margin: 8px 0; }
 QLabel#pageTitle { color: #153b42; font-size: 20px; font-weight: 600; margin: 8px 0; }
 QLineEdit, QComboBox, QSpinBox { padding: 6px; border: 1px solid #cbd4d9; border-radius: 4px; background: white; }
