@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 
 from gmap_utils.personal_list_crawler import capture_list, enrich_snapshot
 from gmap_utils.place_store import read_json
+from gmap_utils.mongodb_export import export_snapshot
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -37,6 +38,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     for command in (capture, enrich, all_command):
         command.add_argument("--places", type=Path, default=Path("places.json"))
+        command.add_argument("--exportMongo", action="store_true",
+                             help="Export completed local data to MongoDB after this stage")
 
     args = parser.parse_args(argv)
     try:
@@ -57,6 +60,10 @@ def main(argv: list[str] | None = None) -> int:
             if not snapshot["completed"]:
                 return 1
             if args.command == "capture":
+                if args.exportMongo:
+                    exported = export_snapshot(path, places_path=args.places)
+                    print(json.dumps(exported, ensure_ascii=False, indent=2))
+                    return 0 if exported["status"] == "completed" else 1
                 return 0
         else:
             path = args.snapshot
@@ -66,8 +73,13 @@ def main(argv: list[str] | None = None) -> int:
             richDetail=args.richDetail,
         )
         print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 1 if report["failed"] else 0
-    except (OSError, ValueError) as error:
+        failed = bool(report["failed"]) or report.get("status", "completed") != "completed"
+        if args.exportMongo:
+            exported = export_snapshot(path, places_path=args.places)
+            print(json.dumps(exported, ensure_ascii=False, indent=2))
+            failed = failed or exported["status"] != "completed"
+        return 1 if failed else 0
+    except Exception as error:
         print(str(error), file=sys.stderr)
         return 1
     except KeyboardInterrupt:

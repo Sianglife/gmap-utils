@@ -9,6 +9,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
+from .review_data import accumulate, review_entries, timestamp
+
 
 def write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -99,7 +101,10 @@ class PlaceStore:
             places[url] = {"urls": [url], "placeId": None, "details": None}
             return None
 
-    def save_details(self, url: str, records: list[dict[str, Any]]) -> None:
+    def save_details(
+        self, url: str, records: list[dict[str, Any]], *, observed_at: str | None = None,
+    ) -> None:
+        observed_at = observed_at or getattr(records, "fetched_at", None)
         records = [record for record in records if isinstance(record, dict) and record]
         if not records:
             raise ValueError("Apify returned no non-empty place records.")
@@ -128,6 +133,12 @@ class PlaceStore:
                 if isinstance(details := place.get("details"), dict) and details
             ]
             details = max([*versions, latest], key=_scraped_at)
+            reviews = [entry for place in existing for entry in review_entries(place)]
+            for record in records:
+                fetched_at = record.get("scrapedAt") if timestamp(record.get("scrapedAt")) else observed_at
+                for raw in record.get("reviews", []) or []:
+                    reviews.append({"data": raw, "fetchedAt": fetched_at, "sourceUrl": url})
+            reviews = accumulate(reviews)
             primary_url = matched[0] if matched else url
             for key in matched:
                 del places[key]
@@ -135,4 +146,5 @@ class PlaceStore:
                 "urls": list(urls),
                 "placeId": place_id or next(iter(known_ids), None),
                 "details": details,
+                "reviews": reviews,
             }
