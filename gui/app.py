@@ -2,6 +2,10 @@
 
 from pathlib import Path
 import sys
+from .qt_runtime import prepare_qt_runtime
+
+prepare_qt_runtime()
+
 from dotenv import load_dotenv
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication

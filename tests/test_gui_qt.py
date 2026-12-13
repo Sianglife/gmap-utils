@@ -11,6 +11,8 @@ from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 HAS_QT = importlib.util.find_spec('PySide6') is not None
 if HAS_QT:
+    from gui.qt_runtime import prepare_qt_runtime
+    prepare_qt_runtime()
     from PySide6.QtCore import QObject, QSettings, Signal
     from PySide6.QtWidgets import QApplication, QMessageBox
     from PySide6.QtTest import QTest

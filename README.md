@@ -38,10 +38,22 @@ python GUI.py
 python GUI.py --workspace "PATH_TO_LOCAL_DATA"
 ```
 
+Use the same Python environment for installation and launch. If the project has
+a `.venv`, Windows PowerShell can use it explicitly:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[gui]"
+.\.venv\Scripts\python.exe GUI.py
+```
+
+On Windows, startup loads the system ICU library before Qt to avoid a conflicting
+`icuuc.dll` from Anaconda causing a `DLL load failed` error.
+
 Requires Python 3.10+ and a desktop session. The CLI does not require Qt.
 The GUI uses PySide6 / Qt Widgets; it is currently delivered as a source entry
 point, without an installer. Platform acceptance is prioritized Windows, macOS,
-then Linux. Windows/macOS and a visible desktop have not yet been verified.
+then Linux. Windows startup, local loading, tab switching and closing have been
+smoke-tested; macOS and full desktop acceptance remain unverified.
 
 Select a data directory containing `places.json` and list snapshots, or override
 the individual paths. The four pages provide:

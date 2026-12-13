@@ -12,7 +12,16 @@ python GUI.py --workspace "你的資料目錄"
 
 `gui` 安裝 PySide6；`test` 安裝離線 DB 替身 mongomock。這兩個 extra 不會啟動爬取或連線 MongoDB。CLI 不需要安裝 Qt。使用原始碼入口，尚無 exe／app 安裝包。
 
-本次環境為 Linux，已執行 offscreen Qt 渲染、互動及子程序測試；沒有可見桌面，未完成 Windows／macOS 驗收。以下平台驗收依 **Windows → macOS → Linux** 順序執行，不以離線結果代替真實桌面。
+若專案使用 `.venv`，PowerShell 請用同一個直譯器安裝與啟動，避免 `python` 指向未安裝套件的系統環境：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[gui,test]"
+.\.venv\Scripts\python.exe GUI.py
+```
+
+Windows 啟動會先載入系統 ICU，避免 Anaconda 的同名 `icuuc.dll` 蓋過 Qt 所需版本，造成 `QtCore`／`QtGui` 的 `DLL load failed`。不需更換 Anaconda 或系統 DLL。
+
+初版已於 Linux 執行 offscreen Qt 渲染、互動及子程序測試。2026-12-13 另於 Windows 10／Python 3.14.6（Anaconda 建立的 `.venv`）／PySide6 6.12.1 驗證原生視窗開啟、合成本地資料載入、四分頁切換與正常關閉；全套 178 項測試中 177 項通過，1 項真實 MongoDB 整合測試未啟用而略過。Windows 完整操作與 macOS 尚待驗收；以下依 **Windows → macOS → Linux** 順序執行，不以離線結果代替真實桌面。
 
 ## 先測本地瀏覽（不付費、不寫 DB）
 
