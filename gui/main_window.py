@@ -45,8 +45,9 @@ class MainWindow(QMainWindow):
         self.workspace = QLineEdit(str(Path(workspace or self.settings.value('workspace', str(Path.cwd()))).resolve()))
         self.places_file = FileField()
         self.places_file.edit.setPlaceholderText('留空：工作目錄 / places.json')
-        self.lists_dir = QLineEdit(placeholderText='留空：資料工作目錄')
+        self.lists_dir = QLineEdit(placeholderText='選擇清單 JSON 或輸入目錄；留空：資料工作目錄')
         self.recursive = QCheckBox('包含子目錄')
+        self.recursive.setObjectName('recursive')
         if not workspace:
             self.places_file.edit.setText(self.settings.value('places', ''))
             self.lists_dir.setText(self.settings.value('lists_dir', ''))
@@ -59,8 +60,15 @@ class MainWindow(QMainWindow):
         row.addWidget(self.workspace)
         row.addWidget(choose)
         sources.addRow('資料工作目錄', line)
-        sources.addRow('地點 JSON', self.places_file)
-        sources.addRow('清單目錄', self.lists_dir)
+        sources.addRow('place.json', self.places_file)
+        list_source = QWidget()
+        list_row = QHBoxLayout(list_source)
+        list_row.setContentsMargins(0, 0, 0, 0)
+        list_row.addWidget(self.lists_dir)
+        browse_list = QPushButton('選擇…')
+        browse_list.clicked.connect(self.choose_list_file)
+        list_row.addWidget(browse_list)
+        sources.addRow('list.json', list_source)
         actions = QHBoxLayout()
         actions.addWidget(self.recursive)
         add = QPushButton('加入清單快照…')
@@ -84,6 +92,8 @@ class MainWindow(QMainWindow):
         places_page = self.table_page(self.places_table, '開啟地點', lambda: self.open_place(self.places_table.selected()))
         lists_page = self.table_page(self.lists_table, '開啟清單', lambda: self.open_list(self.lists_table.selected()))
         for page, name in [(self.crawl, '爬取'), (places_page, '所有地點'), (lists_page, '所有清單'), (self.export, '匯出')]:
+            page.setObjectName('tabPage')
+            page.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
             panel = QScrollArea()
             panel.setWidgetResizable(True)
             panel.setWidget(page)
@@ -108,10 +118,15 @@ class MainWindow(QMainWindow):
         status_line.addWidget(self.status, 1)
         status_line.addWidget(self.stop)
         outer.addLayout(status_line)
+        self.log_toggle = QPushButton('▶ 展開 Log')
+        self.log_toggle.setCheckable(True)
+        self.log_toggle.toggled.connect(self.toggle_logs)
+        outer.addWidget(self.log_toggle, 0, Qt.AlignmentFlag.AlignLeft)
         self.logs = QPlainTextEdit()
         self.logs.setReadOnly(True)
         self.logs.setMaximumBlockCount(1000)
         self.logs.setMaximumHeight(115)
+        self.logs.setVisible(False)
         outer.addWidget(self.logs)
         self.places_table.activated.connect(self.open_place)
         self.lists_table.activated.connect(self.open_list)
@@ -143,6 +158,10 @@ class MainWindow(QMainWindow):
         self.lists_table.search.setText(self.settings.value('lists_search', ''))
         self.reload()
 
+    def toggle_logs(self, expanded):
+        self.logs.setVisible(expanded)
+        self.log_toggle.setText('▼ 收起 Log' if expanded else '▶ 展開 Log')
+
     def table_page(self, table, label, callback):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -155,6 +174,8 @@ class MainWindow(QMainWindow):
 
     def detail_base(self, title):
         page = QWidget()
+        page.setObjectName('detailPage')
+        page.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         layout = QVBoxLayout(page)
         back = QPushButton('← 返回')
         back.clicked.connect(self.back)
@@ -231,6 +252,12 @@ class MainWindow(QMainWindow):
             self.lists_dir.clear()
             self.extra_paths = []
             self.reload()
+
+    def choose_list_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, '選擇清單 JSON', str(self.options()['lists_dir']), 'JSON (*.json)')
+        if path:
+            self.lists_dir.setText(path)
 
     def add_snapshot(self):
         paths, _ = QFileDialog.getOpenFileNames(self, '加入本地快照', self.workspace.text(), 'JSON (*.json)')
@@ -326,6 +353,8 @@ class MainWindow(QMainWindow):
         paths = set(Path(p) for p in self.extra_paths) | {options['places_path']}
         if directory.is_dir():
             paths.update(directory.rglob('*.json') if options['recursive'] else directory.glob('*.json'))
+        else:
+            paths.add(directory)
         stamps = []
         for path in paths:
             try:

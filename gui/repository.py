@@ -127,8 +127,10 @@ def load_repository(workspace, places_path=None, lists_dir=None, extra_paths=(),
     candidates = set(Path(p).expanduser().resolve() for p in extra_paths)
     if directory.is_dir():
         candidates.update(directory.rglob('*.json') if recursive else directory.glob('*.json'))
+    elif directory.is_file():
+        candidates.add(directory)
     else:
-        repo.errors.append(f'{directory}: 清單目錄不存在。')
+        repo.errors.append(f'{directory}: 清單檔案或目錄不存在。')
     for path in sorted(candidates):
         if path == places_path:
             continue

@@ -72,10 +72,40 @@ class QtTests(unittest.TestCase):
         self.addCleanup(self.close_window)
         wait_until(lambda: not self.window.loads)
 
+    def test_browse_list_file_loads_and_tracks_selected_json(self):
+        with patch('gui.main_window.QFileDialog.getOpenFileName', return_value=(str(self.snapshot), 'JSON (*.json)')):
+            self.window.choose_list_file()
+        self.assertEqual(self.window.lists_dir.text(), str(self.snapshot))
+        self.window.reload()
+        wait_until(lambda: not self.window.loads)
+        self.assertIn(str(self.snapshot), self.window.repo.snapshots)
+        before = self.window.file_stamp()
+        self.snapshot.write_text('{}', encoding='utf-8')
+        self.assertNotEqual(self.window.file_stamp(), before)
+        with patch('gui.main_window.QFileDialog.getOpenFileName', return_value=('', '')):
+            self.window.choose_list_file()
+        self.assertEqual(self.window.lists_dir.text(), str(self.snapshot))
+
     def close_window(self):
         self.controller.busy = False
         self.window.close()
         self.app.processEvents()
+
+    def test_logs_default_collapsed_and_keep_messages_when_toggled(self):
+        w = self.window
+        self.assertFalse(w.log_toggle.isChecked())
+        self.assertFalse(w.logs.isVisible())
+        self.controller.log.emit('Message while collapsed')
+        w.log_toggle.click()
+        self.assertTrue(w.logs.isVisible())
+        self.assertIn('Message while collapsed', w.logs.toPlainText())
+        w.log_toggle.click()
+        self.assertFalse(w.logs.isVisible())
+        self.controller.log.emit('Another message')
+        w.log_toggle.click()
+        self.assertTrue(w.logs.isVisible())
+        self.assertIn('Message while collapsed', w.logs.toPlainText())
+        self.assertIn('Another message', w.logs.toPlainText())
 
     def test_four_pages_bidirectional_links_and_return_state(self):
         w = self.window

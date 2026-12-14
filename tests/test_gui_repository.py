@@ -73,6 +73,13 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(len(load_repository(self.root, extra_paths=[child / 'deep.json']).snapshots), 1)
         self.assertTrue(load_repository(self.root).errors)
 
+    def test_list_source_accepts_a_single_json_file(self):
+        selected = self.snapshot('selected.json')
+        self.snapshot('other.json', list_id='other')
+        repo = load_repository(self.root, lists_dir=selected)
+        self.assertEqual(set(repo.snapshots), {str(selected)})
+        self.assertEqual(repo.errors, [])
+
     def test_bad_refresh_preserves_last_good_data_as_stale_without_mutation(self):
         self.snapshot()
         before = load_repository(self.root)

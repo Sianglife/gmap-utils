@@ -13,19 +13,23 @@ from .main_window import MainWindow
 
 STYLE = '''
 QMainWindow { background: #f4f6f8; }
-QLabel { color: #000000; }
+QLabel, QCheckBox#recursive { color: #000000; }
 QLabel#appTitle { color: #153b42; font-size: 25px; font-weight: 700; margin: 8px 0; }
 QLabel#pageTitle { color: #153b42; font-size: 20px; font-weight: 600; margin: 8px 0; }
-QLineEdit, QComboBox, QSpinBox { padding: 6px; border: 1px solid #cbd4d9; border-radius: 4px; background: white; }
-QPushButton { padding: 7px 13px; border: 1px solid #b7c6cc; border-radius: 4px; background: #ffffff; }
+QLineEdit, QComboBox, QSpinBox { color: #000000; selection-color: #000000; selection-background-color: #c9e5df; padding: 6px; border: 1px solid #cbd4d9; border-radius: 4px; background: white; }
+QComboBox { combobox-popup: 0; }
+QComboBox QAbstractItemView { color: #000000; background: #ffffff; selection-color: #000000; selection-background-color: #e4efed; }
+QPushButton { color: #000000; padding: 7px 13px; border: 1px solid #b7c6cc; border-radius: 4px; background: #ffffff; }
 QPushButton:hover { background: #e4efed; }
 QPushButton#primary { color: white; background: #17685e; border: none; font-weight: 600; }
 QPushButton:disabled { color: #899397; background: #e4e8e9; }
-QTabWidget::pane { border: 1px solid #d3dbdf; background: white; }
-QTabBar::tab { padding: 9px 22px; }
+QTabWidget::pane { border: 1px solid #d3dbdf; background: #f4f6f8; }
+QScrollArea, QScrollArea > QWidget, QWidget#tabPage, QWidget#detailPage { background: #f4f6f8; }
+QTabBar::tab { color: #17685e; padding: 9px 22px; background: #f4f6f8; }
 QTabBar::tab:selected { color: #17685e; font-weight: 700; border-bottom: 3px solid #17685e; }
 QTableView, QPlainTextEdit { background: white; border: 1px solid #d3dbdf; selection-background-color: #c9e5df; selection-color: #153b42; }
-QHeaderView::section { background: #eaf0f1; padding: 7px; border: none; font-weight: 600; }
+QTableView, QPlainTextEdit { color: #000000; selection-color: #000000; }
+QHeaderView::section { color: #000000; background: #bdd7ce; padding: 7px; border: none; font-weight: 600; }
 '''
 
 
