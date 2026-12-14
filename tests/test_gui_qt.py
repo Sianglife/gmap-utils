@@ -91,6 +91,17 @@ class QtTests(unittest.TestCase):
         self.window.close()
         self.app.processEvents()
 
+    def test_crawl_modes_have_no_headless_option_in_requests(self):
+        page = self.window.crawl
+        page.requested.disconnect(self.window.start_job)
+        requests = []
+        page.requested.connect(requests.append)
+        self.assertNotIn('瀏覽器', [label for label, widget in page.rows])
+        for mode in range(page.mode.count()):
+            page.mode.setCurrentIndex(mode)
+            page.submit()
+            self.assertNotIn('headless', requests[-1])
+
     def test_logs_default_collapsed_and_keep_messages_when_toggled(self):
         w = self.window
         self.assertFalse(w.log_toggle.isChecked())

@@ -36,7 +36,7 @@ Q51 明確變更原先「GUI 暫不處理 MongoDB」界線：新增匯出頁將�
 ### 爬取頁
 
 - 選擇 capture／enrich／all；只顯示或啟用該模式有效的參數。
-- 表單提供 URL／輸入快照、輸出位置、listId、headless、places 檔案、評論爬取上限、語言及 richDetail。
+- 表單提供 URL／輸入快照、輸出位置、listId、places 檔案、評論爬取上限、語言及 richDetail；瀏覽器固定顯示。
 - 開始、停止、狀態／已處理數、日誌、結果檔位置；停止中不接受新的開始。
 - capture 以已發現／已成功／失敗與可知的預期總數呈現；未知總數及 Apify 等待階段顯示等待／階段狀態，不虛構百分比。爬取完成和 JSON 保存完成也須區分。
 - 付費及快取選項以欄位說明解釋實際用途；不另外新增重複的付費確認流程。工作啟動與參數變更由使用者明確操作。
@@ -128,7 +128,6 @@ flowchart LR
 | snapshot | enrich | 必填完成快照；可由已載入清單選擇 |
 | output | capture、all | 預設在資料工作目錄產生獨立檔名，沿用 capture 命名／拒絕覆蓋規則 |
 | list_id | capture、all | 選填，明確沿用已匯入 ID；不能因來源 URL 相同就自動換成更新模式 |
-| headless | capture、all | false，預設可見瀏覽器 |
 | places_path | 全部 | 資料工作目錄下 places.json，可指定其他檔 |
 | max_reviews | enrich、all | 70；0 不抓新評論 |
 | language | enrich、all | en，可指定 |

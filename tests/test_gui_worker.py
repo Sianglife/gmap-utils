@@ -54,9 +54,10 @@ class WorkerTests(unittest.TestCase):
     def test_capture_does_not_invoke_apify_or_export(self):
         with (patch('gui.worker.capture_list', return_value=self.snapshot) as capture,
               patch('gui.worker.enrich_snapshot') as enrich):
-            result = run_job(self.job(mode='capture', list_url='https://maps.app.goo.gl/test'), self.events.append, self.stop)
+            result = run_job(self.job(mode='capture', list_url='https://maps.app.goo.gl/test', headless=True), self.events.append, self.stop)
         self.assertEqual(result['status'], 'completed')
         capture.assert_called_once()
+        self.assertIs(capture.call_args.kwargs['headless'], False)
         enrich.assert_not_called()
         self.assertEqual(self.events[0]['type'], 'artifact')
 

@@ -59,7 +59,6 @@ class CrawlPage(QWidget):
         self.output.edit.setPlaceholderText('留空：於資料工作目錄建立新檔，不覆蓋既有檔案')
         self.list_id = QComboBox()
         self.list_id.setEditable(True)
-        self.headless = QCheckBox('隱藏瀏覽器（預設為可見）')
         self.limit = QSpinBox()
         self.limit.setRange(0, 2_147_483_647)
         self.limit.setValue(DEFAULT_MAX_REVIEWS)
@@ -67,7 +66,7 @@ class CrawlPage(QWidget):
         self.rich = QCheckBox('重新取得已有詳情（可能新增 Apify 費用）')
         self.rows = [('模式', self.mode), ('清單 URL', self.url), ('已載入完成快照', self.snapshot),
                      ('或指定快照檔', self.snapshot_file), ('輸出檔案', self.output),
-                     ('既有 listId（空白為新清單）', self.list_id), ('瀏覽器', self.headless),
+                     ('既有 listId（空白為新清單）', self.list_id),
                      ('每地點爬取評論上限（0 不抓新評論）', self.limit), ('語言', self.language), ('快取', self.rich)]
         for label, widget in self.rows:
             form.addRow(label, widget)
@@ -81,7 +80,7 @@ class CrawlPage(QWidget):
 
     def update_mode(self):
         mode = self.mode.currentData()
-        for widget in [self.url, self.output, self.list_id, self.headless]:
+        for widget in [self.url, self.output, self.list_id]:
             widget.setEnabled(mode != 'enrich')
         for widget in [self.snapshot, self.snapshot_file]:
             widget.setEnabled(mode == 'enrich')
@@ -110,7 +109,7 @@ class CrawlPage(QWidget):
             job['snapshot'] = self.snapshot_file.edit.text().strip() or self.snapshot.currentData()
         else:
             job.update(list_url=self.url.text().strip(), output=self.output.edit.text().strip(),
-                       list_id=self.list_id.currentText().strip(), headless=self.headless.isChecked())
+                       list_id=self.list_id.currentText().strip())
         self.requested.emit(job)
 
 
