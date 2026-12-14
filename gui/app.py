@@ -13,6 +13,7 @@ from .main_window import MainWindow
 
 STYLE = '''
 QMainWindow { background: #f4f6f8; }
+QMessageBox, QMessageBox QDialogButtonBox { color: #000000; background: #f4f6f8; }
 QLabel, QCheckBox { color: #000000; }
 QLabel#appTitle { color: #153b42; font-size: 25px; font-weight: 700; margin: 8px 0; }
 QLabel#pageTitle { color: #153b42; font-size: 20px; font-weight: 600; margin: 8px 0; }
