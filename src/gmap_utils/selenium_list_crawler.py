@@ -4,6 +4,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 import re
 
+from .operation import check_cancelled
+
 
 @dataclass(frozen=True)
 class CrawlIssue:
@@ -26,10 +28,11 @@ class ListItem:
     note: str | None = None
     error: str | None = None
     note_warning: str | None = None
+    position: int | None = None
 
 
 def fetch_list_urls(
-    list_url: str, *, headless: bool = False
+    list_url: str, *, headless: bool = False, skip_positions: frozenset[int] = frozenset(),
 ) -> Iterator[ListMetadata | ListItem]:
     from selenium import webdriver
     from selenium.common.exceptions import (
@@ -156,8 +159,10 @@ def fetch_list_urls(
         reload_required = False
         exhausted = False
         while total is None or index < total:
+            check_cancelled()
             item = None
             stop = False
+            skipped = False
             for attempt in range(2):
                 stage = "清單重新載入"
                 try:
@@ -179,6 +184,10 @@ def fetch_list_urls(
                         stop = True
                         break
 
+                    if index + 1 in skip_positions:
+                        skipped = True
+                        break
+
                     stage = "點擊地點"
                     list_page_url = driver.current_url
                     row = wait.until(EC.element_to_be_clickable(rows[index]))
@@ -192,7 +201,7 @@ def fetch_list_urls(
                     )
                     stage = "URL 讀取"
                     url = driver.execute_script("return window.location.href")
-                    item = ListItem(url=url)
+                    item = ListItem(url=url, position=index + 1)
                     break
                 except Exception as error:
                     if attempt == 1:
@@ -204,9 +213,13 @@ def fetch_list_urls(
                             issues.append(CrawlIssue("LOAD_INCOMPLETE", message))
                             stop = True
                         else:
-                            item = ListItem(url=None, error=message)
+                            item = ListItem(url=None, error=message, position=index + 1)
             if stop:
                 break
+            if skipped:
+                reload_required = False
+                index += 1
+                continue
             yield item
             index += 1
             reload_required = True

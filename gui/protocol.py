@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from gmap_utils.operation import DEFAULT_MAX_REVIEWS
+from gmap_utils.personal_list_crawler import capture_paths, load_capture_checkpoint
 
 MODES = {'capture', 'enrich', 'all', 'export', 'full_dump_place'}
 
@@ -21,17 +22,21 @@ def validate_job(raw):
         path = Path(value).expanduser()
         job[name] = str((workspace / path).resolve() if not path.is_absolute() else path.resolve())
     job['places'] = job.get('places') or str(workspace / 'places.json')
+    if type(job.get('resume', False)) is not bool:
+        raise ValueError('續跑選項須為布林值')
+    if job.get('resume') and (job['mode'] not in {'capture', 'all'} or not job.get('output')):
+        raise ValueError('續跑須指定原本的輸出檔案，並使用擷取清單模式')
     if job['mode'] in {'capture', 'all'} and not str(job.get('list_url', '')).startswith(('https://', 'http://')):
         raise ValueError('請輸入公開清單 URL')
     if job['mode'] in {'capture', 'all'} and job.get('output'):
-        output = Path(job['output'])
-        partial = output.with_suffix('.partial.json')
-        if output.suffix != '.json' or output.name.endswith('.partial.json'):
-            raise ValueError('輸出須為 .json，不能使用 .partial.json')
-        if output.exists() or partial.exists():
-            raise ValueError('輸出或 partial 已存在，請選擇新檔名')
+        output, partial = capture_paths(Path(job['output']), resume=job.get('resume', False))
+        job['output'] = str(output)
         if str(output) == job['places'] or str(partial) == job['places']:
             raise ValueError('快照與 places.json 必須使用不同路徑')
+        if job.get('resume'):
+            load_capture_checkpoint(output, list_url=job['list_url'], list_id=job.get('list_id') or None)
+        elif output.exists() or partial.exists():
+            raise ValueError('輸出或 partial 已存在；請勾選續跑，或選擇新檔名')
     if job['mode'] in {'enrich', 'export'} and not Path(job.get('snapshot') or '').is_file():
         raise ValueError('請選擇存在的完成快照')
     if job['mode'] in {'enrich', 'export'}:

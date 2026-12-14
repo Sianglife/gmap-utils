@@ -65,12 +65,13 @@ MONGODB_DATABASE=gmap_gui_manual_test
 只有準備好真實公開清單、Chrome／驅動及 Apify 預算後才執行：
 
 - capture：填公開 URL，輸出留空會建立新快照；預設顯示 Chrome、產生 JSON，不寫 DB、不呼叫 Apify。
+- capture／all 續跑：安全停止後，保持清單內容及排序不變，勾「續跑既有 partial」，選原 `.json` 或 `.partial.json` 並使用原 URL／places。已成功位置不再點擊，失敗位置重試，剩餘位置繼續；listId／capturedAt 不變。再次停止仍保存同檔，完成後只留下原正式檔。取消續跑勾選仍不得覆蓋舊檔；更換來源 URL／listId 或發現總數變動時拒絕／停止，保留原結果。
 - enrich：選完成快照；all：先 capture，只有完整才接 enrich。預設 70、en、richDetail=false，沿用 CLI 快取規則。
 - 無非空詳情的地點 enrich 會呼叫付費 Apify；已有詳情則重用。需要重新取得更多評論，手動調上限並勾 richDetail，再按開始。瀏覽、翻頁與匯出不會發起付費爬取。
 - 等待請求時按「安全停止」，應維持停止中、可瀏覽且不能開新任務；請求返回後先保存，再停止後續工作。capture 保留 interrupted partial；已回傳 Apify 資料保留在 places.json。
 - 任務中關窗，預設選「安全停止後關閉」；視窗必須等保存／清理與 worker 退出才消失。選取消關閉會保留任務。不能用強殺代替安全停止。
 - 確認 worker 出錯不顯示成功；成功完成 capture 後已退役的 partial 不留在錯誤來源。輸出到掃描範圍外的檔案仍可查看。
-- 本基底未包含尚未合併的批次 PR #4，不提供 run journal／new-run／run-id 或跨次 capture resume。
+- 本基底未包含尚未合併的批次 PR #4，不提供 run journal／new-run／run-id；capture partial 續跑由本次功能獨立支援，不代表恢復遠端 Apify run。
 
 本次未執行真實 Maps／付費 Apify，也未驗證 Chrome 在 Windows／macOS 的實際清理；這些屬外部驗收，PR 保持 draft。
 

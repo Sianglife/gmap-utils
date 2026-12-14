@@ -59,8 +59,12 @@ Select a data directory containing `places.json` and list snapshots, or override
 the individual paths. The four pages provide:
 
 - **爬取**: capture / enrich / all, with the existing CLI options and defaults.
+  Options unused by the selected mode, including their labels, are greyed out
+  and disabled; switching modes preserves their values.
   `richDetail` starts unchecked; changing the review limit alone reuses cached
   details. Crawling saves JSON; MongoDB export is a separate explicit action.
+  To continue an unfinished capture, check **續跑既有 partial** and select its
+  original `.json` or `.partial.json` output; keep the list URL and order unchanged.
 - **所有地點 / 所有清單**: read-only local search, snapshot versions, clickable
   list/place relationships and back navigation. Local reviews display 70 first,
   then load more saved data. Browsing never starts Apify.
@@ -169,7 +173,7 @@ python main.py all "PUBLIC_LIST_URL" -o list-next.json --language zh-TW --richDe
 ```
 
 `all` captures the list, then enriches the completed snapshot returned by
-capture. It accepts the capture options (`--output`, `--list-id`, `--headless`)
+capture. It accepts the capture options (`--output`, `--list-id`, `--headless`, `--resume`)
 and enrichment options (`--max-reviews`, `--language`, `--richDetail` or
 `--rich-detail`). Both stages use the same `--places` path. Incomplete or failed
 captures retain their partial snapshot and skip enrichment. The command prints
@@ -178,9 +182,31 @@ stage runs. Capture or enrichment failure returns exit code 1; interruption
 returns 130. Normal success returns 0.
 
 Capture defaults to a visible browser and supports `--headless`. An incomplete
-capture leaves a `.partial.json` with its progress and issues. Use a fresh output
-path for each run. All commands use `places.json` in the working directory by
-default. Pass `--places PATH` to use another store.
+capture leaves a `.partial.json` with its progress and issues. To resume it,
+reuse the original output path and add `--resume`:
+
+```sh
+python main.py capture "PUBLIC_LIST_URL" -o list-first.json --resume
+# The partial filename is also accepted, including for capture + enrichment:
+python main.py all "PUBLIC_LIST_URL" -o list-first.partial.json --resume --language zh-TW
+```
+
+The Python API accepts `capture_list(url, output=Path("list-first.json"), resume=True)`.
+Resume keeps the snapshot's `listId`, `capturedAt`, successful URLs and positions;
+it skips clicks for saved positions, retries failed positions, and captures the
+remaining places. It also retries registering saved URLs in the shared store.
+Transient issues from the previous attempt are rechecked. Progress continues in
+the same partial file; only a verified completion publishes the original formal
+JSON and removes the partial. A second interruption can be resumed again.
+
+**The list contents and order must remain unchanged between attempts.** Resume
+checks the source URL and optional `--list-id` against the checkpoint and stops
+if a known total changes. It cannot detect reordering or replacements that keep
+the same count. A snapshot containing `LIST_CHANGED` requires a new full capture.
+Keep using the original `--places` store, which must contain this `listId`.
+Completed outputs are never overwritten. Without `--resume`, use a fresh output
+path. All commands default to `places.json` in the working directory;
+pass `--places PATH` to select another store.
 
 Capture writes a formal JSON snapshot only after completeness checks pass.
 Unknown totals, mismatched counts, unconfirmed loading, and failed place URLs

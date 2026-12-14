@@ -36,7 +36,8 @@ def run_job(raw, emit, stop):
             path = Path(job['snapshot']) if mode == 'enrich' else None
             if mode in {'capture', 'all'}:
                 path = capture_list(job['list_url'], output=Path(job['output']) if job.get('output') else None,
-                                    list_id=job.get('list_id') or None, headless=False, **common)
+                                    list_id=job.get('list_id') or None, headless=False,
+                                    resume=job.get('resume', False), **common)
                 emit({'type': 'artifact', 'path': str(path)})
                 snapshot = read_json(path)
                 if snapshot.get('status') == 'interrupted':

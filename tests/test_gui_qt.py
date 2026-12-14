@@ -102,6 +102,27 @@ class QtTests(unittest.TestCase):
             page.submit()
             self.assertNotIn('headless', requests[-1])
 
+    def test_resume_checkbox_uses_existing_file_picker_and_only_applies_to_capture(self):
+        page = self.window.crawl
+        page.requested.disconnect(self.window.start_job)
+        requests = []
+        page.requested.connect(requests.append)
+        page.output.edit.setText('list.partial.json')
+        page.resume.setChecked(True)
+        self.assertFalse(page.output.save)
+        for mode in ('capture', 'all'):
+            page.mode.setCurrentIndex(page.mode.findData(mode))
+            self.assertTrue(page.resume.isEnabled())
+            page.submit()
+            self.assertTrue(requests[-1]['resume'])
+            self.assertEqual(requests[-1]['output'], 'list.partial.json')
+        page.mode.setCurrentIndex(page.mode.findData('enrich'))
+        self.assertFalse(page.resume.isEnabled())
+        page.submit()
+        self.assertNotIn('resume', requests[-1])
+        page.resume.setChecked(False)
+        self.assertTrue(page.output.save)
+
     def test_logs_default_collapsed_and_keep_messages_when_toggled(self):
         w = self.window
         self.assertFalse(w.log_toggle.isChecked())

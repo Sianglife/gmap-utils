@@ -23,10 +23,11 @@ def mask_secrets(text):
 class FileField(QWidget):
     def __init__(self, save=False):
         super().__init__()
+        self.save = save
         self.edit = QLineEdit()
         button = QPushButton('選擇…')
         def choose():
-            callback = QFileDialog.getSaveFileName if save else QFileDialog.getOpenFileName
+            callback = QFileDialog.getSaveFileName if self.save else QFileDialog.getOpenFileName
             path, _ = callback(self, '選擇 JSON', self.edit.text(), 'JSON (*.json)')
             if path:
                 self.edit.setText(path)
@@ -57,19 +58,25 @@ class CrawlPage(QWidget):
         self.snapshot_file = FileField()
         self.output = FileField(save=True)
         self.output.edit.setPlaceholderText('留空：於資料工作目錄建立新檔，不覆蓋既有檔案')
+        self.resume = QCheckBox('續跑既有 partial（清單須未增刪或排序）')
+        self.resume.toggled.connect(self.update_resume)
         self.list_id = QComboBox()
         self.list_id.setEditable(True)
         self.limit = QSpinBox()
         self.limit.setRange(0, 2_147_483_647)
         self.limit.setValue(DEFAULT_MAX_REVIEWS)
-        self.language = QLineEdit('en')
+        self.language = QComboBox()
+        self.language.setEditable(True)
+        self.language.addItems(['en', 'zh-tw'])
         self.rich = QCheckBox('重新取得已有詳情（可能新增 Apify 費用）')
         self.rows = [('模式', self.mode), ('清單 URL', self.url), ('已載入完成快照', self.snapshot),
                      ('或指定快照檔', self.snapshot_file), ('輸出檔案', self.output),
+                     ('續跑', self.resume),
                      ('既有 listId（空白為新清單）', self.list_id),
                      ('每地點爬取評論上限（0 不抓新評論）', self.limit), ('語言', self.language), ('快取', self.rich)]
         for label, widget in self.rows:
             form.addRow(label, widget)
+        self.field_labels = {widget: form.labelForField(widget) for _, widget in self.rows}
         self.start = QPushButton('開始爬取')
         self.start.setObjectName('primary')
         self.start.clicked.connect(self.submit)
@@ -80,12 +87,19 @@ class CrawlPage(QWidget):
 
     def update_mode(self):
         mode = self.mode.currentData()
-        for widget in [self.url, self.output, self.list_id]:
+        for widget in [self.url, self.output, self.list_id, self.resume]:
             widget.setEnabled(mode != 'enrich')
         for widget in [self.snapshot, self.snapshot_file]:
             widget.setEnabled(mode == 'enrich')
         for widget in [self.limit, self.language, self.rich]:
             widget.setEnabled(mode != 'capture')
+        for _, widget in self.rows:
+            self.field_labels[widget].setEnabled(widget.isEnabled())
+
+    def update_resume(self, checked):
+        self.output.save = not checked
+        self.output.edit.setPlaceholderText('選擇原本的 .json 或 .partial.json 檔案' if checked else
+                                            '留空：於資料工作目錄建立新檔，不覆蓋既有檔案')
 
     def update_repository(self, repo):
         path = self.snapshot.currentData()
@@ -103,13 +117,15 @@ class CrawlPage(QWidget):
 
     def submit(self):
         mode = self.mode.currentData()
-        job = {'mode': mode, 'max_reviews': self.limit.value(), 'language': self.language.text(),
-               'richDetail': self.rich.isChecked()}
+        job = {'mode': mode}
+        if mode in {'enrich', 'all'}:
+            job.update(max_reviews=self.limit.value(), language=self.language.currentText().strip(),
+                       richDetail=self.rich.isChecked())
         if mode == 'enrich':
             job['snapshot'] = self.snapshot_file.edit.text().strip() or self.snapshot.currentData()
         else:
             job.update(list_url=self.url.text().strip(), output=self.output.edit.text().strip(),
-                       list_id=self.list_id.currentText().strip())
+                       list_id=self.list_id.currentText().strip(), resume=self.resume.isChecked())
         self.requested.emit(job)
 
 

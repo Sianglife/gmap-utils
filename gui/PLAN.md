@@ -163,7 +163,7 @@ stateDiagram-v2
 - 關閉事件若有任務，提示「取消關閉，繼續執行」或「安全停止後關閉」，預設後者；選擇後記錄 pending-close，收到 worker 結束並整理結果才關窗。若已在停止中，不另啟動停止程序。
 - 無任務時正常關閉；不加入 tray／關窗繼續背景跑的模式。
 - GUI／worker 意外終止與正常安全關閉分開呈現。不能把最近寫為 running 的 partial 檔案改稱完成；顯示意外中斷及最後檢查點，保留既有檔案。
-- 目前 main 不支援跨次 capture resume；重新 capture 使用新輸出路徑。enrich 仍依現有 cache 規則手動重跑，不宣稱可以接回未保存 ID 的遠端 run。
+- 依 2026-12-14 的使用者決策，capture／all 支援明確勾選續跑：指定原輸出或 partial，沿用 listId／capturedAt，跳過成功位置，重試失敗及剩餘位置；清單須未增刪或排序。總數改變則停止保留 partial，完成才發布原正式檔。未選續跑仍須新輸出路徑。enrich 仍依現有 cache 規則手動重跑，不宣稱可以接回未保存 ID 的遠端 run。
 - Apify 本機停止不新增遠端 abort；若批次 PR 已合併才依其既有 journal 契約恢復／顯示 ID。
 
 ## 7. 檔案與依賴

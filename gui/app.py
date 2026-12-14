@@ -15,9 +15,11 @@ STYLE = '''
 QMainWindow { background: #f4f6f8; }
 QMessageBox, QMessageBox QDialogButtonBox { color: #000000; background: #f4f6f8; }
 QLabel, QCheckBox { color: #000000; }
+QLabel:disabled, QCheckBox:disabled { color: #899397; }
 QLabel#appTitle { color: #153b42; font-size: 25px; font-weight: 700; margin: 8px 0; }
 QLabel#pageTitle { color: #153b42; font-size: 20px; font-weight: 600; margin: 8px 0; }
 QLineEdit, QComboBox, QSpinBox { color: #000000; selection-color: #000000; selection-background-color: #c9e5df; padding: 6px; border: 1px solid #cbd4d9; border-radius: 4px; background: white; }
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled { color: #899397; background: #e4e8e9; border-color: #d3dbdf; }
 QComboBox { combobox-popup: 0; }
 QComboBox QAbstractItemView { color: #000000; background: #ffffff; selection-color: #000000; selection-background-color: #e4efed; }
 QPushButton { color: #000000; padding: 7px 13px; border: 1px solid #b7c6cc; border-radius: 4px; background: #ffffff; }
