@@ -114,6 +114,8 @@ def _capture_list(
     if snapshot_paths & store_paths:
         raise ValueError("The snapshot and place store must use separate paths.")
 
+    progress("capture", status="preparing", processed=0, expected=None, succeeded=0, failed=0,
+             message="正在取得檔案寫入鎖並檢查本機資料…")
     with file_lock(output):
         previous = None
         if resume:
@@ -163,7 +165,11 @@ def _capture(
         if not any(issue["code"] == "TOTAL_UNAVAILABLE" for issue in issues):
             issues.append({"code": "TOTAL_UNAVAILABLE", "message": "List total was unavailable."})
 
-    def checkpoint(status: str) -> None:
+    def report_progress(status: str, **data) -> None:
+        progress("capture", status=status, expected=metadata.expected_count,
+                 processed=discovered, succeeded=succeeded, failed=failed, **data)
+
+    def checkpoint(status: str, *, message: str | None = None) -> None:
         expected = metadata.expected_count
         snapshot.update(
             status=status,
@@ -180,35 +186,55 @@ def _capture(
         )
         if status != "completed":
             write_json(partial, snapshot)
-        progress("capture", path=str(partial), status=status, expected=expected,
-                 processed=discovered, succeeded=succeeded, failed=failed)
+        report_progress(status, path=str(partial), message=message)
 
-    def remember_item(item: dict[str, Any]) -> None:
+    def remember_item(item: dict[str, Any]) -> str | None:
         for attempt in range(2):
             try:
                 item["placeId"] = store.remember(item["googleMapsUrl"])
-                break
+                return None
             except Exception as error:
                 if attempt == 1:
+                    message = (
+                        f"第 {item['position']} 筆地點寫入共用資料失敗（已嘗試 2 次）。"
+                        f"{type(error).__name__}: {error}"
+                    )
                     issues.append({
                         "code": "EXPORT_FAILED", "position": item["position"],
-                        "message": f"共用地點儲存寫入失敗（已嘗試 2 次）：{type(error).__name__}: {error}",
+                        "message": message,
                     })
+                    return message
 
     checkpoint("running")
     terminal_status = None
     try:
         check_cancelled()
-        for item in items:
-            remember_item(item)
-            checkpoint("running")
+        if items:
+            report_progress("restoring", message=f"正在核對 {len(items)} 筆已擷取地點的本機資料…")
+            check_cancelled()
+            try:
+                place_ids = store.remember_many(item["googleMapsUrl"] for item in items)
+            except Exception as error:
+                report_progress("restoring", message=(
+                    f"批次核對失敗（{type(error).__name__}）。正在逐筆重試。"
+                ))
+                for item in items:
+                    check_cancelled()
+                    checkpoint("running", message=remember_item(item))
+            else:
+                for item in items:
+                    item["placeId"] = place_ids[item["googleMapsUrl"]]
+                checkpoint("running")
             check_cancelled()
         if _valid_url(list_url):
+            report_progress("opening_browser", message="正在啟動 Chrome 並載入 Google Maps 清單…")
+            check_cancelled()
             options = {"skip_positions": saved_positions} if previous else {}
             events = iter(fetch_list_urls(list_url, headless=headless, **options))
             next_position = 1
             try:
                 for event in events:
+                    message = None
                     if isinstance(event, ListMetadata):
                         old_total = previous.get("expected_count")
                         if (previous and event.expected_count is not None
@@ -247,6 +273,8 @@ def _capture(
                             entry = {"message": warning}
                             if entry not in warnings:
                                 warnings.append(entry)
+                        if event.issues:
+                            message = "\n".join(issue.message for issue in event.issues)
                     elif isinstance(event, ListItem):
                         while next_position in saved_positions:
                             next_position += 1
@@ -269,13 +297,14 @@ def _capture(
                             items.sort(key=lambda item: item["position"])
                             succeeded += 1
                             failed = discovered - succeeded
-                            remember_item(item)
+                            message = remember_item(item) or f"已擷取第 {position} 筆地點的 URL。"
                             if event.note_warning:
                                 warnings.append({
                                     "position": position,
                                     "message": event.note_warning,
                                 })
                         else:
+                            message = event.error or f"第 {position} 筆地點無法取得 URL。"
                             issues.append({
                                 "code": "ITEM_URL_FAILED",
                                 "position": position,
@@ -284,7 +313,7 @@ def _capture(
                         failed = discovered - succeeded
                     else:
                         raise TypeError(f"Unexpected Selenium event: {type(event).__name__}")
-                    checkpoint("running")
+                    checkpoint("running", message=message)
                     check_cancelled()
             finally:
                 close = getattr(events, "close", None)

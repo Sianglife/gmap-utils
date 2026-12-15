@@ -553,8 +553,12 @@ class MainWindow(QMainWindow):
     def task_event(self, event):
         if event.get('path'):
             self.include_artifact(event['path'])
+        message = str(event.get('message') or '')
+        if message:
+            self.logs.appendPlainText(mask_secrets(message))
         if not self.controller.stopping:
-            self.status.setText(mask_secrets(f"{event.get('stage', '')} · {event.get('status', '')} · "
+            activity = message.partition('\n')[0] if message else f"{event.get('stage', '')} · {event.get('status', '')}"
+            self.status.setText(mask_secrets(f"{activity} · "
                                            f"已處理 {event.get('processed', '—')} / {event.get('expected') if event.get('expected') is not None else '未知'}"))
         else:
             self.status.setText('安全停止中；等待目前請求返回、保存及清理…')

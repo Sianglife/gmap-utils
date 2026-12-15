@@ -69,6 +69,23 @@ class ResumeTests(unittest.TestCase):
         self.assertEqual(closed, [True])
         self.assertEqual(read_json(self.places)['listIds'], [before['listId']])
 
+    def test_resume_reuses_registered_urls_without_rewriting_store(self):
+        self.interrupted(ListItem(A), ListItem(B), ListItem(A), total=3)
+        PlaceStore(self.places).save_details(A, [{'placeId': 'known-place'}])
+        events = []
+        with (patch('gmap_utils.place_store.read_json', wraps=read_json) as reads,
+              patch('gmap_utils.place_store.write_json', wraps=write_json) as writes):
+            path = self.resume(ListMetadata(expected_count=3),
+                               ListMetadata(expected_count=3, end_reached=True),
+                               on_progress=events.append)
+        self.assertEqual(path, self.output)
+        self.assertLessEqual(reads.call_count, 2)
+        writes.assert_not_called()
+        self.assertEqual([item['placeId'] for item in read_json(path)['items']],
+                         ['known-place', None, 'known-place'])
+        phases = [event['status'] for event in events if event.get('message')]
+        self.assertEqual(phases, ['preparing', 'restoring', 'opening_browser'])
+
     def test_resume_can_be_stopped_and_resumed_again(self):
         before = self.interrupted(ListItem(A))
         stop = Event()
@@ -128,15 +145,18 @@ class ResumeTests(unittest.TestCase):
             self.resume()
 
     def test_resume_repairs_shared_store_failure_without_recapturing_url(self):
-        self.adapter.return_value = iter([ListMetadata(expected_count=1), ListItem(A),
-                                         ListMetadata(expected_count=1, end_reached=True)])
+        self.adapter.return_value = iter([ListMetadata(expected_count=2), ListItem(A), ListItem(B),
+                                         ListMetadata(expected_count=2, end_reached=True)])
         with patch.object(PlaceStore, 'remember', side_effect=OSError('store unavailable')):
             capture_list(LIST, output=self.output, places_path=self.places)
         self.assertIsNone(PlaceStore(self.places).lookup(A))
-        path = self.resume(ListMetadata(expected_count=1), ListMetadata(expected_count=1, end_reached=True))
+        with patch('gmap_utils.place_store.write_json', wraps=write_json) as writes:
+            path = self.resume(ListMetadata(expected_count=2), ListMetadata(expected_count=2, end_reached=True))
+        writes.assert_called_once()
         self.assertTrue(read_json(path)['completed'])
         self.assertIsNotNone(PlaceStore(self.places).lookup(A))
-        self.assertEqual(self.adapter.call_args.kwargs['skip_positions'], frozenset({1}))
+        self.assertIsNotNone(PlaceStore(self.places).lookup(B))
+        self.assertEqual(self.adapter.call_args.kwargs['skip_positions'], frozenset({1, 2}))
 
     def test_resume_can_recheck_a_previously_unknown_total(self):
         self.interrupted(ListItem(A), total=None)

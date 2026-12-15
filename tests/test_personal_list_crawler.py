@@ -227,6 +227,7 @@ class PersonalListCrawlerTests(unittest.TestCase):
         for exception in (OSError, RuntimeError):
             with self.subTest(exception=exception.__name__):
                 attempted = []
+                progress_events = []
                 output = self.folder / f"failed-store-{exception.__name__}.json"
                 partial = output.with_suffix(".partial.json")
 
@@ -247,7 +248,8 @@ class PersonalListCrawlerTests(unittest.TestCase):
 
                 self.adapter.return_value = events()
                 with patch.object(PlaceStore, "remember", autospec=True, side_effect=remember):
-                    result = capture_list(LIST, output=output, places_path=self.places)
+                    result = capture_list(LIST, output=output, places_path=self.places,
+                                          on_progress=progress_events.append)
                 snapshot = read_json(result)
                 self.assertEqual(attempted, [OLD, OLD, NEW])
                 self.assertEqual(result, partial)
@@ -268,6 +270,7 @@ class PersonalListCrawlerTests(unittest.TestCase):
                 self.assertIn("2 次", issue["message"])
                 self.assertIn(exception.__name__, issue["message"])
                 self.assertIn("failure 2", issue["message"])
+                self.assertIn(issue["message"], [event.get("message") for event in progress_events])
                 self.assertIsNotNone(PlaceStore(self.places).lookup(NEW))
 
     def test_interrupt_during_store_write_preserves_captured_url(self):

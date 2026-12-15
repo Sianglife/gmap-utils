@@ -237,6 +237,26 @@ expected count, the number of URLs written, errors, warnings, and the list name.
 Results already written are retained if crawling fails. This TXT output does not update
 `places.json` and is not an input to `enrich`; use `main.py capture` for that flow.
 
+### Manual test for loading at the bottom of a list
+
+Choose a public list long enough that Google Maps loads its places in batches.
+
+```sh
+python tests/manual/scroll_list_to_bottom.py "PUBLIC_LIST_URL"
+python tests/manual/scroll_list_to_bottom.py "PUBLIC_LIST_URL" --timeout 60
+```
+
+Chrome opens visibly and jumps straight to the bottom of the list panel after the
+first rows appear. The script prints the initial count and the time and row count
+for each batch, then jumps to the new bottom when more places appear. The default
+wait is 30 seconds per batch. Use `--expected-count` if you know the total
+and the page does not expose it.
+
+The test passes when scrolling loads additional rows and the final count matches
+the expected total. If the count stops growing below that total, the script reports
+`LOAD_INCOMPLETE` with the last observed count and exits with status 1. A list that
+loads entirely on open reports `NO_PAGINATION` because it cannot exercise this case.
+
 ### Current limitations and validation
 
 - If any observed total is unavailable, completeness cannot be verified even

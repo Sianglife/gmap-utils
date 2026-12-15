@@ -257,6 +257,15 @@ class QtTests(unittest.TestCase):
         self.assertIn('/ 0', self.window.status.text())
         self.window.refresh_timer.stop()
 
+    def test_capture_progress_message_appears_in_status_and_log(self):
+        message = '正在核對 225 筆已擷取地點的本機資料…'
+        self.controller.event.emit({'type': 'progress', 'stage': 'capture', 'status': 'restoring',
+                                    'processed': 254, 'expected': 465, 'message': message})
+        self.assertIn(message, self.window.status.text())
+        self.assertIn('254 / 465', self.window.status.text())
+        self.assertIn(message, self.window.logs.toPlainText())
+        self.window.refresh_timer.stop()
+
     def test_mode_fields_are_disabled_when_not_applicable(self):
         page = self.window.crawl
         from gmap_utils.operation import DEFAULT_MAX_REVIEWS
