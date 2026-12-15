@@ -362,9 +362,9 @@ Q22–Q42 需求已收斂；整合 schema、來源評論保存、寫入順序、
 - 已知總數變動時停止並保留 partial；已有 LIST_CHANGED 的檢查點須改用新檔完整擷取。相同總數下的重新排序或替換無法靠舊格式偵測，使用者須確認清單未變動。
 - 實作順序為檢查點驗證與位置續跑、CLI／worker／GUI 串接、離線回歸與操作文件；測試涵蓋舊 partial、失敗重試、再次中斷、計數變動、共享儲存修復與各入口。真實 Maps／付費 Apify 仍屬外部驗收。
 
-## Import back to Google Maps List 規劃（2026-12-14，整合計畫待確認）
+## Import back to Google Maps List 規劃（2026-12-15 Asia/Taipei，Q54–Q67 與整合計畫已確認）
 
-- 使用者要求規劃回匯至 Google Maps List；本階段先用 CLI，不處理 GUI，Selenium 操作由使用者手動撰寫。本次僅規劃，不開始功能實作。
+- 使用者要求規劃回匯至 Google Maps List；本階段先用 CLI，不處理 GUI，Selenium 操作由使用者手動撰寫。使用者已授權 CLI 實作與離線測試。
 - 使用者提出流程：開啟清單連結 → 等使用者登入 Google Account → 使用者手動開始 import → 讀取最新清單 → 比較地點 → 移除已刪除地點 → 新增地點。
 - 整合計畫、CLI、Selenium 介面與驗收案例見 `spec/google-maps-import-plan.md`。需求訪談已完成。
 - Q54（已確認更正）：「read latest」是透過 Selenium 取得目前的線上 Maps 清單成員，供比較及統計增刪。用來比對的期望清單是另一份輸入，來源由 Q57 決定。
