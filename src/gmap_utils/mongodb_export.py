@@ -523,6 +523,11 @@ def full_dump_place(places_path=Path("places.json"), *, db=None, uri=None, datab
 
 
 def get_list_items(db, list_id):
+    return get_published_list(db, list_id)[1]
+
+
+def get_published_list(db, list_id):
+    """Return metadata and rows protected by the same publication check."""
     metadata = db.lists.find_one({"_id": list_id})
     if not metadata or metadata.get("exportStatus") != "completed":
         raise ValueError("List export is incomplete; rerun export before querying.")
@@ -532,7 +537,7 @@ def get_list_items(db, list_id):
                           "version": metadata["version"],
                           "publishedVersion": metadata.get("publishedVersion")}) is None:
         raise ExportConflict("List changed during query; retry after export completes.")
-    return items
+    return metadata, items
 
 
 def get_reviews(db, place_ref, *, offset=0, limit=70):

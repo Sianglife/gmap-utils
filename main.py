@@ -16,6 +16,10 @@ from gmap_utils.mongodb_export import export_snapshot
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    importer = commands.add_parser("import-list", help="Preview and apply published list membership")
+    importer.add_argument("list_id", metavar="LIST_ID")
+    importer.add_argument("--record-dir", type=Path, default=Path("import-records"))
+    importer.add_argument("--skip-verify", action="store_true", help="Skip only the final full read-back")
     capture = commands.add_parser("capture", help="Capture a public Google Maps list")
     enrich = commands.add_parser("enrich", help="Fetch Apify details for a completed snapshot")
     enrich.add_argument("snapshot", type=Path)
@@ -51,6 +55,9 @@ def main(argv: list[str] | None = None) -> int:
             encoding="utf-8-sig",
             override=False,
         )
+        if args.command == "import-list":
+            from gmap_utils.import_cli import import_list
+            return import_list(args)
         if args.command in {"capture", "all"}:
             path = capture_list(
                 args.list_url, output=args.output, places_path=args.places,

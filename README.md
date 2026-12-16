@@ -471,3 +471,20 @@ See [the implementation plan](spec/mongodb-export-plan.md) and
 python -m pip install -e '.[test]'
 python -m unittest discover -s tests -v
 ```
+
+### Import published membership into the original Google Maps list
+
+Implement `create_adapter()` in `src/gmap_utils/selenium_list_import.py` to return
+one unopened adapter following the module contract and the types in
+`list_import.py`. The shipped factory reports an error until implemented.
+Set `MONGODB_URI` and `MONGODB_DATABASE` in the environment or project .env.
+Use a read-only MongoDB account. Run `python main.py import-list LIST_ID`,
+log in, press Enter to preview and type exactly `apply` to confirm. Other input
+or EOF cancels. Only the previewed actions run, even if membership changes.
+
+Keep the private JSON in `import-records/` (or `--record-dir PATH`). It saves
+online-only places before removals. A complete replacement can leave the list
+empty if additions fail. Pending or unknown results require a fresh preview.
+By default the final list is compared with the preview's published membership.
+`--skip-verify` omits only this full read-back. See the
+[plan and exit codes](spec/google-maps-import-plan.md).
