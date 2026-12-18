@@ -12,6 +12,7 @@ dependencies = ["selenium>=4,<5", "apify-client>=2,<4", "python-dotenv>=1,<2", "
 
 [project.optional-dependencies]
 test = ["mongomock>=4,<5"]
+gui = ["PySide6>=6.7,<7"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

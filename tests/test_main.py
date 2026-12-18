@@ -76,7 +76,7 @@ class MainAllTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(operations.mock_calls, [
             call.capture("https://example.com/list", output=None, places_path=Path("places.json"),
-                         list_id=None, headless=False),
+                         list_id=None, headless=False, resume=False),
             call.enrich(Path("generated-list.json"), places_path=Path("places.json"),
                         max_reviews=70, language="en", richDetail=False),
         ])
@@ -93,7 +93,7 @@ class MainAllTests(unittest.TestCase):
                 self.assertEqual(status, 0)
                 capture.assert_called_once_with(
                     "https://example.com/list", output=Path("chosen.json"),
-                    places_path=Path("shared.json"), list_id="list-1", headless=True,
+                    places_path=Path("shared.json"), list_id="list-1", headless=True, resume=False,
                 )
                 enrich.assert_called_once_with(
                     Path("generated-list.json"), places_path=Path("shared.json"),
@@ -119,6 +119,13 @@ class MainAllTests(unittest.TestCase):
         capture.assert_called_once()
         enrich.assert_called_once()
         self.assertIn('"failed": 1', stdout)
+
+    def test_all_forwards_resume_with_original_output_path(self):
+        status, _, _, capture, enrich, _ = self.run_all('--resume', '-o', 'list.partial.json')
+        self.assertEqual(status, 0)
+        self.assertTrue(capture.call_args.kwargs['resume'])
+        self.assertEqual(capture.call_args.kwargs['output'], Path('list.partial.json'))
+        self.assertEqual(enrich.call_args.args[0], Path('generated-list.json'))
 
     def test_all_does_not_enrich_after_capture_exception(self):
         status, _, stderr, _, enrich, _ = self.run_all(capture_error=OSError("write failed"))

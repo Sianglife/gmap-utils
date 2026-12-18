@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 
 from gmap_utils.personal_list_crawler import capture_list, enrich_snapshot
 from gmap_utils.place_store import read_json
+from gmap_utils.operation import DEFAULT_MAX_REVIEWS
 from gmap_utils.mongodb_export import export_snapshot
 
 
@@ -26,9 +27,11 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("-o", "--output", type=Path)
         command.add_argument("--list-id", help="Update a previously imported list")
         command.add_argument("--headless", action="store_true")
+        command.add_argument("--resume", action="store_true",
+                             help="Resume the partial snapshot at --output; list order must be unchanged")
     for command in (enrich, all_command):
         command.add_argument(
-            "--max-reviews", type=int, default=70,
+            "--max-reviews", type=int, default=DEFAULT_MAX_REVIEWS,
             help="Maximum reviews per place (default: 70; 0 for details only)",
         )
         command.add_argument("--language", default="en")
@@ -51,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command in {"capture", "all"}:
             path = capture_list(
                 args.list_url, output=args.output, places_path=args.places,
-                list_id=args.list_id, headless=args.headless,
+                list_id=args.list_id, headless=args.headless, resume=args.resume,
             )
             snapshot = read_json(path)
             print(f"{snapshot['status']}: {path}")

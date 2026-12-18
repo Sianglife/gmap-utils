@@ -32,6 +32,7 @@ class SeleniumListCrawlerTests(unittest.TestCase):
         keep_list_usable=True, click_failures=None, disabled_rows=(),
         detail_timeouts=(), hidden_details=(), list_name="Favorites", name_results=(),
         operation_failures=None, startup_failures=(), shutdown_error=None,
+        skip_positions=frozenset(),
     ):
         if final_total is UNCHANGED_TOTAL:
             final_total = initial_total
@@ -144,7 +145,7 @@ class SeleniumListCrawlerTests(unittest.TestCase):
             patch("selenium.webdriver.Chrome", side_effect=[*startup_failures, driver]) as chrome,
             patch("selenium.webdriver.support.ui.WebDriverWait", ImmediateWait),
         ):
-            events = list(fetch_list_urls("https://example.com/list"))
+            events = list(fetch_list_urls("https://example.com/list", skip_positions=skip_positions))
         options = chrome.call_args.kwargs["options"]
         self.assertIn("--force-device-scale-factor=0.25", options.arguments)
         self.assertNotIn("--headless", options.arguments)
@@ -169,6 +170,19 @@ class SeleniumListCrawlerTests(unittest.TestCase):
                 reads = [call for call in driver.list_panel.find_elements.call_args_list
                          if call.args[1] == ".IFMGgb"]
                 self.assertEqual(len(reads), 1)
+
+    def test_resume_skips_successful_positions_and_emits_original_positions(self):
+        saved = frozenset({*range(1, 25), 26, 27, 29})
+        events, clicked, _ = self.crawl(30, initial_total=30, skip_positions=saved)
+        self.assertEqual(clicked, [24, 27, 29])
+        self.assertEqual([event.position for event in events if isinstance(event, ListItem)], [25, 28, 30])
+        self.assertTrue(events[-1].end_reached)
+
+    def test_resume_with_all_urls_saved_still_verifies_list_end_without_clicks(self):
+        events, clicked, _ = self.crawl(30, initial_total=30, skip_positions=frozenset(range(1, 31)))
+        self.assertEqual(clicked, [])
+        self.assertTrue(events[-1].end_reached)
+        self.assertEqual([event for event in events if isinstance(event, ListItem)], [])
 
     def test_list_name_retry_can_succeed(self):
         for failure in (StaleElementReferenceException("name changed"),

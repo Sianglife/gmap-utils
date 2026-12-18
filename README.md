@@ -28,6 +28,59 @@ The Python package is in `src/gmap_utils/`. Current decisions and pending work
 are in [`spec/decisions.md`](spec/decisions.md); `spec/plan.md` is the original
 planning background.
 
+## Desktop GUI
+
+From the repository root, install the optional Qt dependency and launch:
+
+```sh
+python -m pip install -e ".[gui]"
+python GUI.py
+python GUI.py --workspace "PATH_TO_LOCAL_DATA"
+```
+
+Use the same Python environment for installation and launch. If the project has
+a `.venv`, Windows PowerShell can use it explicitly:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[gui]"
+.\.venv\Scripts\python.exe GUI.py
+```
+
+On Windows, startup loads the system ICU library before Qt to avoid a conflicting
+`icuuc.dll` from Anaconda causing a `DLL load failed` error.
+
+Requires Python 3.10+ and a desktop session. The CLI does not require Qt.
+The GUI uses PySide6 / Qt Widgets; it is currently delivered as a source entry
+point, without an installer. Platform acceptance is prioritized Windows, macOS,
+then Linux. Windows startup, local loading, tab switching and closing have been
+smoke-tested; macOS and full desktop acceptance remain unverified.
+
+Select a data directory containing `places.json` and list snapshots, or override
+the individual paths. The four pages provide:
+
+- **爬取**: capture / enrich / all, with the existing CLI options and defaults.
+  Options unused by the selected mode, including their labels, are greyed out
+  and disabled; switching modes preserves their values.
+  `richDetail` starts unchecked; changing the review limit alone reuses cached
+  details. Crawling saves JSON; MongoDB export is a separate explicit action.
+  To continue an unfinished capture, check **續跑既有 partial** and select its
+  original `.json` or `.partial.json` output; keep the list URL and order unchanged.
+- **所有地點 / 所有清單**: read-only local search, snapshot versions, clickable
+  list/place relationships and back navigation. Local reviews display 70 first,
+  then load more saved data. Browsing never starts Apify.
+- **匯出**: JSON → MongoDB for one completed snapshot and its referenced
+  places/reviews, or `full_dump_place` for all places/reviews without modifying
+  lists. Configure `MONGODB_URI` / `MONGODB_DATABASE` as described below; the GUI
+  displays a masked target and permits an explicit database override.
+
+Crawl and export share one background task slot. **安全停止** waits for the
+current request to return, saves successful results and cleans up. Closing
+during a task defaults to stopping safely before closing; it can take time.
+Source/view preferences are remembered, credentials and `richDetail` are not.
+
+See [GUI testing and actual-use instructions](gui/TESTING.md),
+[the approved plan](gui/PLAN.md) and [the implementation review](gui/REVIEW.md).
+
 ## Fetch place details
 
 Set your Apify API token in PowerShell:
@@ -120,7 +173,7 @@ python main.py all "PUBLIC_LIST_URL" -o list-next.json --language zh-TW --richDe
 ```
 
 `all` captures the list, then enriches the completed snapshot returned by
-capture. It accepts the capture options (`--output`, `--list-id`, `--headless`)
+capture. It accepts the capture options (`--output`, `--list-id`, `--headless`, `--resume`)
 and enrichment options (`--max-reviews`, `--language`, `--richDetail` or
 `--rich-detail`). Both stages use the same `--places` path. Incomplete or failed
 captures retain their partial snapshot and skip enrichment. The command prints
@@ -129,9 +182,31 @@ stage runs. Capture or enrichment failure returns exit code 1; interruption
 returns 130. Normal success returns 0.
 
 Capture defaults to a visible browser and supports `--headless`. An incomplete
-capture leaves a `.partial.json` with its progress and issues. Use a fresh output
-path for each run. All commands use `places.json` in the working directory by
-default. Pass `--places PATH` to use another store.
+capture leaves a `.partial.json` with its progress and issues. To resume it,
+reuse the original output path and add `--resume`:
+
+```sh
+python main.py capture "PUBLIC_LIST_URL" -o list-first.json --resume
+# The partial filename is also accepted, including for capture + enrichment:
+python main.py all "PUBLIC_LIST_URL" -o list-first.partial.json --resume --language zh-TW
+```
+
+The Python API accepts `capture_list(url, output=Path("list-first.json"), resume=True)`.
+Resume keeps the snapshot's `listId`, `capturedAt`, successful URLs and positions;
+it skips clicks for saved positions, retries failed positions, and captures the
+remaining places. It also retries registering saved URLs in the shared store.
+Transient issues from the previous attempt are rechecked. Progress continues in
+the same partial file; only a verified completion publishes the original formal
+JSON and removes the partial. A second interruption can be resumed again.
+
+**The list contents and order must remain unchanged between attempts.** Resume
+checks the source URL and optional `--list-id` against the checkpoint and stops
+if a known total changes. It cannot detect reordering or replacements that keep
+the same count. A snapshot containing `LIST_CHANGED` requires a new full capture.
+Keep using the original `--places` store, which must contain this `listId`.
+Completed outputs are never overwritten. Without `--resume`, use a fresh output
+path. All commands default to `places.json` in the working directory;
+pass `--places PATH` to select another store.
 
 Capture writes a formal JSON snapshot only after completeness checks pass.
 Unknown totals, mismatched counts, unconfirmed loading, and failed place URLs
@@ -161,6 +236,26 @@ overrides are resolved from the working directory. At the end it prints the
 expected count, the number of URLs written, errors, warnings, and the list name.
 Results already written are retained if crawling fails. This TXT output does not update
 `places.json` and is not an input to `enrich`; use `main.py capture` for that flow.
+
+### Manual test for loading at the bottom of a list
+
+Choose a public list long enough that Google Maps loads its places in batches.
+
+```sh
+python tests/manual/scroll_list_to_bottom.py "PUBLIC_LIST_URL"
+python tests/manual/scroll_list_to_bottom.py "PUBLIC_LIST_URL" --timeout 60
+```
+
+Chrome opens visibly and jumps straight to the bottom of the list panel after the
+first rows appear. The script prints the initial count and the time and row count
+for each batch, then jumps to the new bottom when more places appear. The default
+wait is 30 seconds per batch. Use `--expected-count` if you know the total
+and the page does not expose it.
+
+The test passes when scrolling loads additional rows and the final count matches
+the expected total. If the count stops growing below that total, the script reports
+`LOAD_INCOMPLETE` with the last observed count and exits with status 1. A list that
+loads entirely on open reports `NO_PAGINATION` because it cannot exercise this case.
 
 ### Current limitations and validation
 

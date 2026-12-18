@@ -2,7 +2,7 @@
 
 import json
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -67,23 +67,28 @@ class PlaceStore:
     def __init__(self, path: Path):
         self.path = path.resolve()
 
+    def _read_or_empty(self) -> dict[str, Any]:
+        try:
+            return read_json(self.path)
+        except FileNotFoundError:
+            return {"listIds": [], "places": {}}
+
     @contextmanager
     def _edit(self) -> Iterator[dict[str, Any]]:
         with file_lock(self.path):
-            try:
-                store = read_json(self.path)
-            except FileNotFoundError:
-                store = {"listIds": [], "places": {}}
+            store = self._read_or_empty()
             yield store
             write_json(self.path, store)
 
     def register_list(self, list_id: str, *, existing: bool) -> None:
-        with self._edit() as store:
+        with file_lock(self.path):
+            store = self._read_or_empty()
             if existing:
                 if list_id not in store["listIds"]:
                     raise ValueError(f"Unknown listId: {list_id}")
-            else:
-                store["listIds"].append(list_id)
+                return
+            store["listIds"].append(list_id)
+            write_json(self.path, store)
 
     def lookup(self, url: str) -> dict[str, Any] | None:
         try:
@@ -93,13 +98,29 @@ class PlaceStore:
         return next((place for place in places.values() if url in place["urls"]), None)
 
     def remember(self, url: str) -> str | None:
-        with self._edit() as store:
+        return self.remember_many((url,))[url]
+
+    def remember_many(self, urls: Iterable[str]) -> dict[str, str | None]:
+        """Resolve existing URLs and register any missing URLs atomically."""
+        pending = dict.fromkeys(urls)
+        if not pending:
+            return {}
+        found: dict[str, str | None] = {}
+        with file_lock(self.path):
+            store = self._read_or_empty()
             places = store["places"]
             for place in places.values():
-                if url in place["urls"]:
-                    return place["placeId"]
-            places[url] = {"urls": [url], "placeId": None, "details": None}
-            return None
+                for url in place["urls"]:
+                    if url in pending:
+                        found[url] = place["placeId"]
+                        del pending[url]
+                if not pending:
+                    return found
+            for url in pending:
+                places[url] = {"urls": [url], "placeId": None, "details": None}
+                found[url] = None
+            write_json(self.path, store)
+        return found
 
     def save_details(
         self, url: str, records: list[dict[str, Any]], *, observed_at: str | None = None,
