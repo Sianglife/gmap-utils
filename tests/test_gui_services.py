@@ -15,10 +15,11 @@ from unittest.mock import patch
 
 import mongomock
 from bson import ObjectId
+from mongomock.gridfs import enable_gridfs_integration
 
 from gmap_utils.config import Settings, file_values, load_settings, save_settings
 from gmap_utils.mongodb_export import export_snapshot
-from gmap_utils.personal_list_crawler import capture_list, enrich_snapshot
+from gmap_utils.personal_list_crawler import enrich_snapshot
 from gmap_utils.place_store import read_json, write_json, PlaceStore
 from gmap_utils.query import list_catalog, list_places, filter_rows, place_details
 from gmap_utils.selenium_list_crawler import ListItem, ListMetadata
@@ -75,6 +76,10 @@ class SettingsTests(unittest.TestCase):
 
 
 class ContinueTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        enable_gridfs_integration()
+
     def setUp(self):
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -128,6 +133,51 @@ class ContinueTests(unittest.TestCase):
         enrich.assert_not_called()
         export.assert_not_called()
 
+    def test_completed_capture_is_published_before_apify_and_details_then_sync(self):
+        client = mongomock.MongoClient()
+        db = client.test
+        out = self.root / "new.json"
+        events = [ListMetadata(name="New", expected_count=1), ListItem(A),
+                  ListMetadata(name="New", expected_count=1, end_reached=True)]
+
+        def enrich(path, **kwargs):
+            self.assertEqual(path, out)
+            snapshot = read_json(path)
+            self.assertEqual(list_catalog(db)[0]["_id"], snapshot["listId"])
+            self.assertEqual(db["list_snapshots.files"].count_documents({}), 1)
+            PlaceStore(self.store).save_details(A, [{"placeId": "a", "title": "Updated"}])
+            return {"succeeded": 1, "skipped": 0, "failed": 0}
+
+        with (patch("gmap_utils.personal_list_crawler.fetch_list_urls", return_value=iter(events)),
+              patch("gmap_utils.mongodb_export.MongoClient", return_value=client),
+              patch("gmap_utils.services.enrich_snapshot", side_effect=enrich) as apify):
+            result = run_task(TaskRequest("all", list_url=LIST, output=out), self.settings)
+
+        apify.assert_called_once()
+        self.assertEqual(result.code, 0)
+        self.assertEqual(result.export["items"]["inserted"], 1)
+        published = list_catalog(db)[0]
+        self.assertEqual(published["version"], 1)
+        self.assertEqual(list_places(db, published["_id"])[0]["name"], "Updated")
+
+    def test_completed_capture_still_exports_if_cancelled_before_apify(self):
+        stopped = Event()
+        out = self.root / "new.json"
+        write_json(out, {"status": "completed", "completed": True})
+
+        def capture(*args, **kwargs):
+            stopped.set()
+            return out
+
+        with (patch("gmap_utils.services.capture_list", side_effect=capture),
+              patch("gmap_utils.services.export_snapshot", return_value={"status": "completed"}) as export,
+              patch("gmap_utils.services.enrich_snapshot") as enrich):
+            result = run_task(TaskRequest("all", list_url=LIST), self.settings, cancel=stopped.is_set)
+
+        export.assert_called_once()
+        enrich.assert_not_called()
+        self.assertEqual(result.code, 130)
+
     def test_reject_output_over_source_and_no_operation(self):
         for req in (TaskRequest("continue", snapshot=self.source),
                     TaskRequest("continue", snapshot=self.source, output=self.source, capture=True)):
@@ -141,16 +191,25 @@ class ContinueTests(unittest.TestCase):
         def progress(message, done, total):
             if done == 1:
                 stopped.set()
-        with patch("gmap_utils.personal_list_crawler.fetch_list_urls", return_value=iter(events)):
-            path = capture_list(LIST, places_path=self.store, output=self.root/"cancel.json",
-                                progress=progress, cancel=stopped.is_set)
-        data = read_json(path)
+        with (patch("gmap_utils.personal_list_crawler.fetch_list_urls", return_value=iter(events)),
+              patch("gmap_utils.services.export_snapshot") as export,
+              patch("gmap_utils.services.enrich_snapshot") as enrich):
+            result = run_task(TaskRequest("all", list_url=LIST, output=self.root / "cancel.json"),
+                              self.settings, emit=progress, cancel=stopped.is_set)
+        export.assert_not_called()
+        enrich.assert_not_called()
+        self.assertEqual(result.code, 130)
+        data = read_json(result.path)
         self.assertEqual(data["status"], "interrupted")
         self.assertEqual(len(data["items"]), 1)
         self.assertFalse((self.root/"cancel.json").exists())
 
 
 class ViewerIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        enable_gridfs_integration()
+
     def setUp(self):
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

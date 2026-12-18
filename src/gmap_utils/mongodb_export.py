@@ -3,11 +3,15 @@
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 from uuid import uuid4
 
 from bson import BSON, ObjectId
+from gridfs import GridFS
+from gridfs.errors import FileExists
 from pymongo import ASCENDING, MongoClient
 
 from .place_store import read_json
@@ -303,8 +307,7 @@ def _load_places(path):
     return list(store["places"].values())
 
 
-def _snapshot(path, places):
-    snapshot = read_json(Path(path))
+def _snapshot(snapshot, places):
     if snapshot.get("status") != "completed" or snapshot.get("completed") is not True:
         raise ValueError("MongoDB export requires a completed snapshot.")
     list_id = snapshot.get("listId")
@@ -360,6 +363,29 @@ def _connection(db, uri, database):
         yield client[database]
     finally:
         client.close()
+
+
+def _archive_snapshot(db, path, content, snapshot, captured_at):
+    files = db["list_snapshots.files"]
+    checksum = sha256(content).hexdigest()
+    key = {"metadata.sha256": checksum}
+    if files.find_one(key, {"_id": 1}):
+        return
+
+    _index(files, "metadata.sha256", unique=True)
+    archive = GridFS(db, collection="list_snapshots")
+    upload = archive.new_file(filename=path.name, metadata={
+        "sha256": checksum, "listId": snapshot["listId"], "capturedAt": captured_at,
+    })
+    try:
+        with upload:
+            upload.write(content)
+    except FileExists:
+        # A concurrent upload may have stored the same content first. Clean
+        # up only the chunks belonging to this attempt's distinct file ID.
+        if not files.find_one(key, {"_id": 1}):
+            raise
+        upload.abort()
 
 
 def _begin_list(db, snapshot, captured_at):
@@ -432,18 +458,21 @@ def _items(db, snapshot, captured_at, refs, token, report):
     report["items"]["deleted"] = len(set(previous) - {i["position"] for i in snapshot["items"]})
 
 
-def _export(places_path, snapshot_path=None, *, db=None, uri=None, database=None):
+def _export(places_path, snapshot_path=None, *, publish_list=True, db=None, uri=None, database=None):
     places = _load_places(places_path)
     snapshot = None
     if snapshot_path is not None:
-        snapshot, captured_at, places = _snapshot(snapshot_path, places)
+        snapshot_path = Path(snapshot_path)
+        content = snapshot_path.read_bytes()
+        snapshot, captured_at, places = _snapshot(json.loads(content.decode("utf-8")), places)
     report = _report()
     with _connection(db, uri, database) as database_handle:
         db = database_handle
         ensure_indexes(db)
         token = None
         try:
-            if snapshot:
+            if snapshot and publish_list:
+                _archive_snapshot(db, snapshot_path, content, snapshot, captured_at)
                 token, report["listStatus"] = _begin_list(db, snapshot, captured_at)
             refs = {}
             for source in places:
@@ -483,8 +512,10 @@ def _export(places_path, snapshot_path=None, *, db=None, uri=None, database=None
     return report
 
 
-def export_snapshot(snapshot: Path, *, places_path=Path("places.json"), db=None, uri=None, database=None):
-    return _export(places_path, snapshot, db=db, uri=uri, database=database)
+def export_snapshot(snapshot: Path, *, places_path=Path("places.json"), publish_list=True,
+                    db=None, uri=None, database=None):
+    """Export referenced data and, by default, archive and publish the completed list."""
+    return _export(places_path, snapshot, publish_list=publish_list, db=db, uri=uri, database=database)
 
 
 def full_dump_place(places_path=Path("places.json"), *, db=None, uri=None, database=None):

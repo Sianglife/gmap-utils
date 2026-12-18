@@ -84,8 +84,8 @@ def run_task(request: TaskRequest, settings: Settings, *, emit=None, cancel=None
             return True
         return False
 
-    def export(path=None, *, full=False):
-        if cancelled():
+    def export(path=None, *, full=False, after_capture=False, publish_list=True):
+        if not after_capture and cancelled():
             return
         log("匯出 MongoDB（完成目前匯出後才可停止）")
         try:
@@ -93,23 +93,26 @@ def run_task(request: TaskRequest, settings: Settings, *, emit=None, cancel=None
                 raise ValueError("請先設定 MongoDB URI 與 Database Name。")
             kwargs = dict(places_path=settings.places_path, uri=settings.uri,
                           database=settings.database)
-            result.export = _redact_report(full_dump_place(**kwargs) if full else export_snapshot(path, **kwargs), settings)
+            if not publish_list:
+                kwargs["publish_list"] = False
+            report = full_dump_place(**kwargs) if full else export_snapshot(path, **kwargs)
+            if not publish_list:
+                report.update(items=result.export["items"], listStatus=result.export["listStatus"])
+            result.export = _redact_report(report, settings)
             if result.export["status"] != "completed":
-                result.code = 1
                 log("MongoDB 匯出部分失敗；本機資料保留，可單獨重試匯出。")
             else:
                 log("MongoDB 匯出完成。")
+                return True
         except Exception as error:
-            result.code = 1
             log(f"MongoDB 匯出失敗；本機資料保留：{error}")
+        return False
 
-    if request.mode == "export":
-        if not request.snapshot:
+    if request.mode in {"export", "full_dump_place"}:
+        if request.mode == "export" and not request.snapshot:
             raise ValueError("請選擇要匯出的 JSON。")
-        export(request.snapshot)
-        return result
-    if request.mode == "full_dump_place":
-        export(full=True)
+        if export(request.snapshot, full=request.mode == "full_dump_place") is False:
+            result.code = 1
         return result
 
     if request.mode not in {"capture", "enrich", "all", "continue"}:
@@ -129,6 +132,7 @@ def run_task(request: TaskRequest, settings: Settings, *, emit=None, cancel=None
             raise ValueError("來源快照與 places.json 必須使用不同檔案。")
     if cancelled():
         return result
+    capture_exported = False
     if capture:
         url = source["sourceUrl"] if source else request.list_url
         list_id = source["listId"] if source else request.list_id
@@ -148,6 +152,12 @@ def run_task(request: TaskRequest, settings: Settings, *, emit=None, cancel=None
         if result.capture_status != "completed" or snapshot.get("completed") is not True:
             result.code = 130 if result.capture_status == "interrupted" else 1
             return result
+        if settings.auto_export:
+            # A completed JSON is ready to publish even if Apify has been
+            # selected or cancellation arrived after capture finished.
+            capture_exported = export(result.path, after_capture=True)
+            if not capture_exported and not enrich:
+                result.code = 1
     if cancelled():
         return result
     partial = source is not None and not capture and (
@@ -173,8 +183,9 @@ def run_task(request: TaskRequest, settings: Settings, *, emit=None, cancel=None
         log(f"Apify：成功 {result.enrichment['succeeded']}、略過 {result.enrichment['skipped']}、失敗 {result.enrichment['failed']}")
     if cancelled():
         return result
-    if settings.auto_export and not partial:
-        export(result.path)
+    if settings.auto_export and enrich and not partial:
+        if export(result.path, publish_list=not capture_exported) is False:
+            result.code = 1
     elif partial:
         log("未完整快照僅更新本機 places.json，不匯出 MongoDB。")
     return result

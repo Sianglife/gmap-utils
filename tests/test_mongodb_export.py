@@ -9,6 +9,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import mongomock
+from gridfs import GridFS
+from mongomock.gridfs import enable_gridfs_integration
 from pymongo import MongoClient
 
 from gmap_utils.mongodb_export import (
@@ -32,6 +34,10 @@ def place(url=A, place_id=None, when=T1, reviews=None, title='Place'):
 
 
 class MongoExportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        enable_gridfs_integration()
+
     def setUp(self):
         uri = os.environ.get('MONGODB_TEST_URI')
         self.client = MongoClient(uri, serverSelectionTimeoutMS=5000) if uri else mongomock.MongoClient()
@@ -103,6 +109,20 @@ class MongoExportTests(unittest.TestCase):
         self.assertEqual(report['items']['skipped'], 3)
         self.assertEqual(self.db.places.count_documents({}), 2)
         self.assertEqual(self.db.reviews.count_documents({}), 2)
+
+    def test_completed_json_archives_keep_original_bytes_and_distinct_captures(self):
+        first = self.snapshot.read_bytes()
+        self.export()
+        self.export()
+        self.make_snapshot(A, when=T2)
+        second = self.snapshot.read_bytes()
+        self.export()
+
+        archive = GridFS(self.db, collection="list_snapshots")
+        files = self.db["list_snapshots.files"].find({"metadata.listId": self.list_id})
+        archived = {archive.get(file["_id"]).read() for file in files}
+        self.assertEqual(archived, {first, second})
+        self.assertEqual(self.db["list_snapshots.files"].count_documents({}), 2)
 
     def test_google_total_and_db_total_distinct_and_published_date_retained(self):
         self.export()

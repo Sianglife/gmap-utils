@@ -349,3 +349,9 @@ Q22–Q42 需求已收斂；整合 schema、來源評論保存、寫入順序、
 
 框架評估後使用者確認最終方案：Tkinter + ttk（無額外 GUI pip 依賴），Python 3.10+。
 完整計畫與驗收限制見 [gui-plan.md](gui-plan.md)。
+
+### 完整清單快照的 MongoDB 同步
+
+- 啟用自動匯出時，Map 擷取寫出完整 JSON 就存檔並發布清單，即使後面仍有 Apify。Apify 完成後再同步已取得的地點詳情與評論。
+- 每份完整 JSON 原檔可留一份快照，同一 `listId` 的多次擷取可各自保留。中斷或未完成的擷取快照保留在本機。
+- `AUTO_EXPORT_MONGO=false` 與 `--no-export-mongo` 仍可關閉自動匯出。

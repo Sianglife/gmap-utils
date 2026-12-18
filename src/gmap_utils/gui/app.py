@@ -21,18 +21,37 @@ STATUS = {"all": "全部狀態", "open": "正常營業", "temporarily-closed": "
 COLUMNS = {"position": "順位", "name": "地點名稱", "rating": "評分", "reviews": "評論",
            "openingHours": "營業時間", "status": "營業狀態"}
 PAGE_SIZE = 20
+WEEKDAY_ORDER = {
+    name: index
+    for index, names in enumerate((
+        ("monday", "mon", "星期一", "週一", "周一"),
+        ("tuesday", "tue", "星期二", "週二", "周二"),
+        ("wednesday", "wed", "星期三", "週三", "周三"),
+        ("thursday", "thu", "星期四", "週四", "周四"),
+        ("friday", "fri", "星期五", "週五", "周五"),
+        ("saturday", "sat", "星期六", "週六", "周六"),
+        ("sunday", "sun", "星期日", "星期天", "週日", "週天", "周日", "周天"),
+    ))
+    for name in names
+}
 
 
 def show_value(value):
     return "—" if value is None or value == "" else str(value)
 
 
+def weekday_order(day):
+    return WEEKDAY_ORDER.get(str(day).strip().casefold().rstrip("."), 7)
+
+
 def hours_text(value):
     if isinstance(value, list):
+        entries = sorted(value, key=lambda entry: weekday_order(
+            entry.get("day") if isinstance(entry, dict) else entry))
         return "\n".join(f"{show_value(x.get('day'))}  {show_value(x.get('hours'))}"
-                         if isinstance(x, dict) else str(x) for x in value) or "—"
+                         if isinstance(x, dict) else str(x) for x in entries) or "—"
     if isinstance(value, dict):
-        return "\n".join(f"{key}：{val}" for key, val in value.items()) or "—"
+        return "\n".join(f"{day}：{value[day]}" for day in sorted(value, key=weekday_order)) or "—"
     return show_value(value)
 
 
@@ -89,7 +108,9 @@ class App:
 
     def _build(self):
         root = self.root
-        header = ttk.Frame(root, padding=(18, 12))
+        header_area = ttk.Frame(root, padding=(18, 12))
+        header_area.pack(fill="x")
+        header = ttk.Frame(header_area)
         header.pack(fill="x")
         ttk.Label(header, text="Gmap Utils", style="Title.TLabel").pack(side="left")
         ttk.Label(header, text="清單管理", style="Muted.TLabel").pack(side="left", padx=12)
@@ -106,6 +127,7 @@ class App:
         self.export_button.pack(side="right", padx=4)
         ttk.Button(header, text="設定", command=lambda: self.open_settings()).pack(side="right", padx=4)
         ttk.Button(header, text="重新整理", command=self.refresh_catalog).pack(side="right", padx=4)
+        self.current_task_label = ttk.Label(header_area, style="Muted.TLabel", justify="right", wraplength=520)
         self.panes = ttk.PanedWindow(root, orient="horizontal")
         self.panes.pack(fill="both", expand=True, padx=14, pady=(0, 8))
         self.left = ttk.Frame(self.panes, padding=8, width=215)
@@ -145,9 +167,10 @@ class App:
 
         self.places = make_tree(center, tuple(COLUMNS), (55, 176, 55, 65, 150, 95))
         for column, label in COLUMNS.items():
-            self.places.heading(column, text=label,
-                                command=(lambda c=column: self.order_by(c)) if column in
-                                {"position", "name", "rating", "reviews"} else None)
+            if column in {"position", "name", "rating", "reviews"}:
+                self.places.heading(column, text=label, command=lambda c=column: self.order_by(c))
+            else:
+                self.places.heading(column, text=label)
         for status, color in {"temporarily-closed": "#a26700", "permanently-closed": "#9d2d38",
                               "unknown": "#64748b"}.items():
             self.places.tag_configure(status, foreground=color)
@@ -469,6 +492,8 @@ class App:
                 raise RuntimeError(settings.redact(error)) from None
         self.task.start(operation)
         self.task_label.configure(text="任務執行中…")
+        self.current_task_label.configure(text="目前任務：準備開始…")
+        self.current_task_label.pack(anchor="e", pady=(6, 0))
         self.progress.configure(mode="indeterminate")
         self.progress.start(12)
         self.cancel_button.configure(state="normal")
@@ -481,6 +506,7 @@ class App:
     def cancel(self):
         self.task.cancel()
         self.task_label.configure(text="正在等待安全停止點…")
+        self.current_task_label.configure(text="目前任務：正在等待安全停止點…")
         self.cancel_button.configure(state="disabled")
         self.append_log("已要求取消；等待目前請求或匯出結束。")
 
@@ -503,7 +529,12 @@ class App:
             if kind == "progress":
                 message, done, total = value
                 self.append_log(message)
-                self.task_label.configure(text=message[:65])
+                if not self.task.cancel_event.is_set():
+                    self.task_label.configure(text=message[:65])
+                    summary = message.split("\n", 1)[0]
+                    if len(summary) > 65:
+                        summary = summary[:64] + "…"
+                    self.current_task_label.configure(text=f"目前任務：{summary}")
                 if isinstance(total, int) and total > 0 and done is not None:
                     self.progress.stop()
                     self.progress.configure(mode="determinate", maximum=total, value=done)
@@ -512,6 +543,7 @@ class App:
                         self.progress.configure(mode="indeterminate")
                         self.progress.start(12)
             else:
+                self.current_task_label.pack_forget()
                 self.progress.stop()
                 self.progress.configure(mode="determinate", maximum=100, value=0)
                 if kind == "error":

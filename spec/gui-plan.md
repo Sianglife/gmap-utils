@@ -30,6 +30,7 @@
 ## 失敗、部分結果及資料保留
 
 - Map 重新擷取未完整即終止該工作，不開始 Apify、不匯出。
+- 啟用自動匯出時，Map 擷取寫出完整 JSON 後先存 MongoDB 快照並發布清單，再開始 Apify。補齊後同步地點詳情與評論。
 - 完整快照 Apify 部分失敗仍嘗試匯出有效資料，退出碼維持 1。
 - partial 只允許 Continue 特例補齊 local place store，不匯出 MongoDB。
 - 取消不強制終止進行中的 API 或 MongoDB 寫入；到下一安全點停止。

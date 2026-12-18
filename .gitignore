@@ -224,13 +224,11 @@ __marimo__/
 .vscode
 list_urls.txt
 examples/apify_details.csv
-list.json.lock
+*.lock
 list.partial.json
 places.json
-places.json.lock
 list.json
 
 # Local configuration and atomic update files
-.env.lock
 .env-tmp-*
 !.env.example

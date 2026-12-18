@@ -32,9 +32,12 @@ are in [`spec/decisions.md`](spec/decisions.md) and [the GUI implementation plan
 
 GUI 使用 Python 標準函式庫 Tkinter + ttk；不需要另外安裝 GUI 套件。Windows
 建議使用包含 Tcl/Tk 的 Python，先在專案根目錄測試 `python -m tkinter`。
+請在同一個 Python 環境安裝專案並啟動 GUI。若使用 Conda，先執行
+`conda activate gmap-utils`。若專案已有 `.venv`，可在 PowerShell 執行
+`.\.venv\Scripts\Activate.ps1` 切換環境。
 
 ```powershell
-python -m pip install -e ".[test]"
+python -m pip install -e .
 # 選擇性：第一次使用可複製設定範本
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
 python main.py gui
@@ -101,8 +104,9 @@ CLI 單次旗標不更改 .env；使用 `config set` 才永久儲存設定。
 
 部分快照只能在 `continue --no-capture --enrich` 例外流程補齊已取得的 URL，
 不更改完成標記且不匯出；普通 `enrich` 仍要求完整快照。帶有 Map 抓取的 Continue
-在新快照不完整時不啟動 Apify。完整快照的部分 Apify 失敗仍會嘗試匯出已取得的資料，
-並保留失敗退出碼。Apify 抓取可能付費；強制更新會重新請求所有不同 URL。
+在新快照不完整時不啟動 Apify。啟用自動匯出時，完整 JSON 寫好後會先存入 MongoDB
+並發布清單，再開始 Apify。Apify 部分失敗時，仍會嘗試匯出已取得的詳情並保留失敗退出碼。
+Apify 抓取可能付費；強制更新會重新請求所有不同 URL。
 
 ## Fetch place details
 
@@ -377,10 +381,12 @@ overrides `MONGODB_DATABASE` on the standalone script.
 The main CLI and desktop GUI now automatically export completed captures/enrichment
 by default (`AUTO_EXPORT_MONGO=true`). Use `--no-export-mongo` for one run or
 set `AUTO_EXPORT_MONGO=false` in the project root `.env`. The existing
-`--exportMongo` flag explicitly enables export. Partial Apify failures still allow
-export of saved local data and retain the failed exit code. Incomplete captures
-and Ctrl+C do not trigger automatic export. A DB failure can be retried with the
-standalone script, without repeating capture or enrichment.
+`--exportMongo` flag explicitly enables export. Once capture writes a completed
+JSON, the workflow archives that file and publishes the list before starting
+Apify. After Apify, it updates referenced places and reviews, including saved
+data from a partial Apify failure. Interrupted and incomplete captures stay local.
+A DB failure can be retried with the standalone script, without repeating capture
+or enrichment.
 
 ```sh
 python main.py capture "PUBLIC_LIST_URL" -o list.json --exportMongo
@@ -389,7 +395,10 @@ python main.py all "PUBLIC_LIST_URL" -o list-next.json --exportMongo
 ```
 
 The database has `lists`, shared `places`, independent `reviews`, and one
-collection named for each `listId`. Memberships preserve each position (including
+collection named for each `listId`. The `list_snapshots` GridFS bucket stores
+the original completed JSON bytes, indexed by content hash so re-exporting the
+same file reuses its copy. Each archived file records the list ID and capture time.
+Memberships preserve each position (including
 repeated places) and reference a stable internal place ID. Merged duplicate
 places are retained as redirects, so old references resolve. Places are never
 deleted. Each list export stages immutable membership rows with a unique
