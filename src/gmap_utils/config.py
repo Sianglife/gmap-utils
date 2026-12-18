@@ -93,8 +93,9 @@ def save_settings(updates, path=ENV_PATH):
             if path.exists():
                 temporary.write_text(path.read_text(encoding="utf-8-sig"), encoding="utf-8")
             for key, value in updates.items():
-                set_key(str(temporary), key, value.replace("\\", "\\\\"),
-                        quote_mode="always", encoding="utf-8")
+                # Serialize once because set_key's automatic escaping varies by version.
+                escaped = value.replace("\\", "\\\\").replace("'", "\\'")
+                set_key(str(temporary), key, f"'{escaped}'", quote_mode="never", encoding="utf-8")
             if os.name != "nt":
                 temporary.chmod(0o600)
             temporary.replace(path)

@@ -48,7 +48,7 @@ class SettingsTests(unittest.TestCase):
             env = Path(folder) / ".env"
             env.write_text("# my comment\nOTHER=kept\n", encoding="utf-8-sig")
             path = r"\\server\shared\places.json"
-            token = "foo'bar" + "${UNCHANGED}"
+            token = "foo\\'bar${UNCHANGED}\\"
             save_settings({"PLACES_PATH": path, "APIFY_TOKEN": token}, env)
             self.assertIn("# my comment\nOTHER=kept", env.read_text(encoding="utf-8"))
             self.assertEqual(file_values(env)["PLACES_PATH"], path)
