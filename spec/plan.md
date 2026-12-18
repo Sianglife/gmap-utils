@@ -22,3 +22,8 @@
 ### detail
 
 ## LLM Interface(optional)
+
+## Desktop Viewer / CLI（本階段定案）
+
+2026-12-18 使用者確認以 Tkinter + ttk 實作本機 Viewer（Editor 與 LLM 延後），
+GUI 與 CLI 共用設定、抓取任務及查詢。詳見 [gui-plan.md](gui-plan.md) 與 decisions。

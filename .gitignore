@@ -229,3 +229,8 @@ list.partial.json
 places.json
 places.json.lock
 list.json
+
+# Local configuration and atomic update files
+.env.lock
+.env-tmp-*
+!.env.example

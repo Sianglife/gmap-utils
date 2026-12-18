@@ -25,8 +25,84 @@ python -c "import gmap_utils, selenium; print(selenium.__version__)"
 ```
 
 The Python package is in `src/gmap_utils/`. Current decisions and pending work
-are in [`spec/decisions.md`](spec/decisions.md); `spec/plan.md` is the original
-planning background.
+are in [`spec/decisions.md`](spec/decisions.md) and [the GUI implementation plan](spec/gui-plan.md).
+
+
+## 桌面 GUI / CLI（繁體中文）
+
+GUI 使用 Python 標準函式庫 Tkinter + ttk；不需要另外安裝 GUI 套件。Windows
+建議使用包含 Tcl/Tk 的 Python，先在專案根目錄測試 `python -m tkinter`。
+
+```powershell
+python -m pip install -e ".[test]"
+# 選擇性：第一次使用可複製設定範本
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+python main.py gui
+```
+
+若已有 `.env`，不要覆蓋。GUI 的「設定」可直接建立或更新同目錄的 `.env`，
+保留其他變數與註解。URI / Token 預設遮蔽；MongoDB 連線測試只執行 ping。
+作業系統環境變數仍優先於檔案。設定檔不提交到 Git。
+
+### 介面
+
+- Dashboard：可收合的清單側欄、中央地點列表、右側基本資訊／營業時間／評論。
+  只讀取標記完成且已發布的 MongoDB 清單；不編輯或刪除資料。
+  地點來源沒有詳情或歇業旗標時顯示「狀態未知」。正常營業表示未被標記為歇業，
+  不代表目前時間營業中。點擊順位、名稱、評分、評論欄位切換排序，排序不持久化。
+- 新增清單：輸入公開網址、可選輸出路徑與既有 List ID，勾選 Apify 詳情補齊。
+- 繼續抓取：選擇 JSON 或 .partial.json，獨立勾選重新擷取 Map／Apify 補齊；
+  重新擷取使用同一 listId、全新快照及最新清單順序，來源檔案不會刪除或覆寫。
+  不會將舊快照附加到新快照，因此不會引入重複資料；原始清單若本就有重複位置，
+  仍依既有資料完整性契約保留該位置。
+- 設定：MongoDB URI、Database Name、APIFY_TOKEN、自動匯出及連線測試。
+  New / Continue 的收合進階區會保存 Headless、最大評論數、資料語言、強制更新及
+  Places 檔案路徑的預設值；GUI 介面 zh-TW 與 Apify 預設 en 分開。
+- 背景任務：一次一項擷取／補齊／匯出，底部可收合日誌與進度。取消是合作式停止，
+  等候目前 Selenium 事件、Apify 請求或 MongoDB 匯出安全結束，不會強制殺死寫入程序。
+  Viewer 查詢在獨立的唯讀 worker 中，不阻塞視窗。MongoDB 不可用時仍可本機抓取；
+  自動匯出失敗回報錯誤但保留 JSON，可從「匯出」選單重試。
+
+### 新增命令
+
+```sh
+python main.py gui
+python main.py list
+python main.py list -l LIST_ID
+python main.py list -l LIST_ID --filter closed --sort rating --desc
+python main.py list -l LIST_ID --search "coffee"
+python main.py place PLACE_ID --offset 0 --limit 20
+
+# Continue 預設兩階段都執行；重新捕獲保留舊快照
+python main.py continue old.partial.json -o new.json
+# 僅重新擷取
+python main.py continue old.json --no-enrich
+# 僅補齊已取得 URL 的 Apify 資料（partial 不匯出）
+python main.py continue old.partial.json --no-capture --enrich
+
+# 只匯出，不重新爬取
+python main.py export completed.json
+python main.py full_dump_place
+
+python main.py config show
+python main.py config set AUTO_EXPORT_MONGO false
+python main.py config set APIFY_TOKEN
+python main.py config test
+```
+
+`list --filter` 支援 all、open、temporarily-closed、permanently-closed、
+closed（兩種歇業）、unknown；排序支援 position、name、rating、reviews。
+單一地點接受 Google Place ID、MongoDB placeRef 或 Maps URL。評論使用 offset/limit。
+CLI 進度與日誌輸出至 stderr，查詢與階段結果輸出至 stdout，並保留 0/1/130 退出碼。
+CLI 單次旗標不更改 .env；使用 `config set` 才永久儲存設定。
+`config show` 遮蔽敏感值，設定憑證請在互動提示輸入，不放在命令列歷史。
+`--no-headless`、`--no-rich-detail`、`--no-export-mongo` 可覆寫已儲存預設。
+獨立 `export-mongo.py` 命令仍可使用。
+
+部分快照只能在 `continue --no-capture --enrich` 例外流程補齊已取得的 URL，
+不更改完成標記且不匯出；普通 `enrich` 仍要求完整快照。帶有 Map 抓取的 Continue
+在新快照不完整時不啟動 Apify。完整快照的部分 Apify 失敗仍會嘗試匯出已取得的資料，
+並保留失敗退出碼。Apify 抓取可能付費；強制更新會重新請求所有不同 URL。
 
 ## Fetch place details
 
@@ -131,7 +207,7 @@ returns 130. Normal success returns 0.
 Capture defaults to a visible browser and supports `--headless`. An incomplete
 capture leaves a `.partial.json` with its progress and issues. Use a fresh output
 path for each run. All commands use `places.json` in the working directory by
-default. Pass `--places PATH` to use another store.
+default, or `PLACES_PATH` from `.env`. Pass `--places PATH` to override this for one run.
 
 Capture writes a formal JSON snapshot only after completeness checks pass.
 Unknown totals, mismatched counts, unconfirmed loading, and failed place URLs
@@ -298,8 +374,10 @@ referenced places/reviews. `full_dump_place` exports all local places/reviews,
 leaving list metadata and membership collections unchanged. `--database NAME`
 overrides `MONGODB_DATABASE` on the standalone script.
 
-Append `--exportMongo` to `main.py capture`, `enrich`, or `all` to export at the
-end using the actual completed snapshot. Partial Apify failures still allow
+The main CLI and desktop GUI now automatically export completed captures/enrichment
+by default (`AUTO_EXPORT_MONGO=true`). Use `--no-export-mongo` for one run or
+set `AUTO_EXPORT_MONGO=false` in the project root `.env`. The existing
+`--exportMongo` flag explicitly enables export. Partial Apify failures still allow
 export of saved local data and retain the failed exit code. Incomplete captures
 and Ctrl+C do not trigger automatic export. A DB failure can be retried with the
 standalone script, without repeating capture or enrichment.

@@ -314,3 +314,38 @@ Q22–Q42 需求已收斂；整合 schema、來源評論保存、寫入順序、
 ### MongoDB export 實作交付
 
 已在 codex/mongodb-export 依定案規劃實作；評論仍在 places.json 內累積，MongoDB 拆成 reviews，抓取時間與發布時間分離。驗收與需求／實作一致性檢查見 spec/mongodb-export-review.md，使用方式見 README 與 spec/mongodb-export-testing.md。本次不修改或合併仍開啟的批次 PR #4。
+
+## 本機 GUI Viewer 與 CLI 對等（feat/new-gui，2026-12-18）
+
+三輪 grill-me 訪談及最終計畫已取得使用者確認，使用者授權開始實作。
+下列編號為本次獨立訪談的 Q1–Q25，不改動前次編號。
+
+| 問題與前置決策 | 定案（已確認） |
+| --- | --- |
+| Q1 工作分支 | feat/new-gui，不修改 main。 |
+| Q2 介面形式 | 本機桌面程式。 |
+| Q3 對等入口（Q2） | 保留既有 CLI，所有新功能均有 GUI 與 CLI 對應操作，共用底層。 |
+| Q4 自動匯出（Q3） | 預設啟用，可在設定頁關閉。 |
+| Q5 Continue（現有程式查證） | 不從 Selenium 索引續跑；重新擷取 Map 或以既有 JSON 補齊 Apify、沿用快取；可獨立選取。partial 只補齊本機資料，不改完成標記。 |
+| Q6 Viewer/Editor | 第一版僅 Viewer，不編輯資料。 |
+| Q7 背景任務（Q2） | 一次最多一個背景抓取／匯出任務。 |
+| Q8 設定檔 | 同專案根目錄 .env，保留既有變數，敏感資訊不得提交。 |
+| Q9 GUI 語言 | 繁體中文 zh-TW。 |
+| Q10 CLI 命名（Q3） | continue、list、place、config、gui；list -l 指定清單，--filter 篩選。另提供已確認的 export。 |
+| Q11 共用匯出設定（Q4） | AUTO_EXPORT_MONGO 預設 true；可使用 --exportMongo / --no-export-mongo 單次覆寫。取代舊 CLI 預設不匯出。 |
+| Q12 Viewer 篩選（Q6） | 預設原有順位、全狀態；名稱搜尋，正常、暫停、永久歇業、未知及兩種歇業合併篩選；名稱、評分、評論數、順位排序，排序不保存。 |
+| Q13 詳情（Q6） | 基本、營業、評論資訊；區分來源總評論與資料庫已收錄評論，分頁。 |
+| Q14 進階設定（Q3） | 收合進階設定，Headless、Max Reviews、Apify Language、Rich Detail、Places Path；既有預設值不變，存 .env。 |
+| Q15 / Q21-B 快照管理（Q5） | 每次重新擷取使用新完整快照、同一 listId，保留舊 JSON；不把舊資料合併追加成重複。保留真實來源已存在的重複位置及完整性檢核。 |
+| Q16 partial 匯出（Q5/Q4） | 單獨 enrich partial 時只更新本機 places.json，不匯出不完整清單。 |
+| Q17 任務狀態（Q7） | 進度、即時日誌、取消並保留資料；關閉時需先確認停止。 |
+| Q18 匯出重試（Q4） | MongoDB 失敗保留 JSON，獨立匯出不爬取；GUI/CLI 同步。 |
+| Q19 設定視窗（Q8） | URI、DB、token、自動匯出、保存、取消、MongoDB ping；敏感欄位遮蔽。 |
+| Q20 CLI 契約（Q10） | list 列所有清單；list -l <listId> --filter closed；place <placeId> 詳細與評論。 |
+| Q22 預設值（Q14） | GUI 進階設定永久存 .env，CLI 單次旗標不保存、config set 才保存；OS env 優先。 |
+| Q23 視窗（Q2） | 單一主視窗，New、Continue、Settings 為 modal，任務日誌面板收合，啟動後回 Dashboard。 |
+| Q24 DB 連線（Q6） | Viewer 回報連線錯誤，本機抓取仍可執行；匯出失敗可重試。 |
+| Q25 交付環境（Q1） | Windows 本機未掛載，使用 GitHub 基準及 feat/new-gui 分支交付，不修改 main。 |
+
+框架評估後使用者確認最終方案：Tkinter + ttk（無額外 GUI pip 依賴），Python 3.10+。
+完整計畫與驗收限制見 [gui-plan.md](gui-plan.md)。
