@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Empty, Queue
+import sys
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from tkinter.scrolledtext import ScrolledText
@@ -85,7 +86,12 @@ class App:
         self.env_path = Path(env_path)
         configure(root)
         root.title("Gmap Utils — 清單管理")
-        root.geometry("1320x800")
+        width, height = 1320, 800
+        if sys.platform == "win32":
+            scale = root.winfo_fpixels("1i") / 96
+            width = min(round(width * scale), round(root.winfo_screenwidth() * 0.9))
+            height = min(round(height * scale), round(root.winfo_screenheight() * 0.9))
+        root.geometry(f"{width}x{height}")
         root.minsize(850, 560)
         self.task = TaskManager()
         self.query_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="viewer")
@@ -586,6 +592,11 @@ class App:
 
 
 def launch(env_path=ENV_PATH):
+    if sys.platform == "win32":
+        from ctypes import windll
+
+        # Set this before Tk creates a window so Windows does not bitmap-scale it.
+        windll.user32.SetProcessDPIAware()
     root = tk.Tk()
     App(root, env_path)
     root.mainloop()
