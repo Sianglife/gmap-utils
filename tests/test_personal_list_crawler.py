@@ -10,6 +10,7 @@ from gmap_utils.personal_list_crawler import capture_list, enrich_snapshot
 from gmap_utils.place_store import PlaceStore, read_json, write_json
 from gmap_utils.selenium_list_crawler import CrawlIssue, ListItem, ListMetadata
 from main import main
+from gmap_utils.config import Settings
 
 LIST = "https://maps.app.goo.gl/example"
 OLD = "https://www.google.com/maps/place/old"
@@ -19,7 +20,7 @@ BAD = "https://www.google.com/maps/place/ambiguous"
 
 class PersonalListCrawlerTests(unittest.TestCase):
     def setUp(self):
-        dotenv_patcher = patch("main.load_dotenv")
+        dotenv_patcher = patch("main.load_settings", return_value=Settings(auto_export=False))
         dotenv_patcher.start()
         self.addCleanup(dotenv_patcher.stop)
         temporary = tempfile.TemporaryDirectory()

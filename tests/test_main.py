@@ -6,9 +6,10 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import Mock, call, patch
+from unittest.mock import ANY, Mock, call, patch
 
 from main import main
+from gmap_utils.config import Settings
 
 
 class MainEnvironmentTests(unittest.TestCase):
@@ -16,7 +17,7 @@ class MainEnvironmentTests(unittest.TestCase):
         observed = []
 
         def enrich(*args, **kwargs):
-            observed.append(os.environ.get("APIFY_TOKEN"))
+            observed.append(kwargs.get("token"))
             return {"succeeded": 0, "skipped": 0, "failed": 0, "errors": []}
 
         with tempfile.TemporaryDirectory() as directory:
@@ -27,10 +28,10 @@ class MainEnvironmentTests(unittest.TestCase):
             with (
                 patch("main.__file__", str(root / "main.py")),
                 patch.dict(os.environ, environment, clear=True),
-                patch("main.enrich_snapshot", side_effect=enrich) as fetch,
+                patch("gmap_utils.services.enrich_snapshot", side_effect=enrich) as fetch,
                 redirect_stdout(io.StringIO()),
             ):
-                status = main(["enrich", "snapshot.json"])
+                status = main(["enrich", "snapshot.json", "--no-export-mongo"])
             fetch.assert_called_once()
         self.assertEqual(status, 0)
         return observed
@@ -57,11 +58,11 @@ class MainAllTests(unittest.TestCase):
         if report is None:
             report = {"succeeded": 1, "skipped": 0, "failed": 0, "errors": []}
         with (
-            patch("main.load_dotenv"),
-            patch("main.capture_list", return_value=Path("generated-list.json"),
+            patch("main.load_settings", return_value=Settings(auto_export=False)),
+            patch("gmap_utils.services.capture_list", return_value=Path("generated-list.json"),
                   side_effect=capture_error) as capture,
-            patch("main.read_json", return_value=snapshot),
-            patch("main.enrich_snapshot", return_value=report) as enrich,
+            patch("gmap_utils.services.read_json", return_value=snapshot),
+            patch("gmap_utils.services.enrich_snapshot", return_value=report) as enrich,
             redirect_stdout(io.StringIO()) as stdout,
             redirect_stderr(io.StringIO()) as stderr,
         ):
@@ -76,9 +77,9 @@ class MainAllTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(operations.mock_calls, [
             call.capture("https://example.com/list", output=None, places_path=Path("places.json"),
-                         list_id=None, headless=False),
+                         list_id=None, headless=False, progress=ANY, cancel=None),
             call.enrich(Path("generated-list.json"), places_path=Path("places.json"),
-                        max_reviews=70, language="en", richDetail=False),
+                        max_reviews=70, language="en", richDetail=False, progress=ANY, cancel=None),
         ])
         self.assertIn("completed: generated-list.json", stdout)
         self.assertIn('"succeeded": 1', stdout)
@@ -93,11 +94,11 @@ class MainAllTests(unittest.TestCase):
                 self.assertEqual(status, 0)
                 capture.assert_called_once_with(
                     "https://example.com/list", output=Path("chosen.json"),
-                    places_path=Path("shared.json"), list_id="list-1", headless=True,
+                    places_path=Path("shared.json"), list_id="list-1", headless=True, progress=ANY, cancel=None,
                 )
                 enrich.assert_called_once_with(
                     Path("generated-list.json"), places_path=Path("shared.json"),
-                    max_reviews=0, language="zh-TW", richDetail=True,
+                    max_reviews=0, language="zh-TW", richDetail=True, progress=ANY, cancel=None,
                 )
 
     def test_all_does_not_enrich_incomplete_or_interrupted_captures(self):

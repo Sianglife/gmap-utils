@@ -28,6 +28,7 @@ def capture_list(
     places_path: Path = Path("places.json"),
     list_id: str | None = None,
     headless: bool = False,
+    progress=None, cancel=None,
 ) -> Path:
     """Return the formal snapshot path or the preserved partial snapshot path."""
     started = datetime.now(timezone.utc)
@@ -49,7 +50,8 @@ def capture_list(
         if output.exists() or partial.exists():
             raise FileExistsError(f"Snapshot or partial output already exists: {output}")
         store.register_list(snapshot_id, existing=list_id is not None)
-        snapshot = _capture(list_url, snapshot_id, started, store, partial, headless)
+        snapshot = _capture(list_url, snapshot_id, started, store, partial, headless,
+                            progress=progress, cancel=cancel)
         if snapshot["status"] != "completed":
             return partial
         try:
@@ -66,7 +68,7 @@ def capture_list(
 
 def _capture(
     list_url: str, list_id: str, started: datetime, store: PlaceStore,
-    partial: Path, headless: bool,
+    partial: Path, headless: bool, *, progress=None, cancel=None,
 ) -> dict[str, Any]:
     metadata = ListMetadata()
     issues: list[dict[str, Any]] = []
@@ -109,6 +111,8 @@ def _capture(
     checkpoint("running")
     terminal_status = None
     try:
+        if cancel and cancel():
+            raise KeyboardInterrupt
         if _valid_url(list_url):
             events = iter(fetch_list_urls(list_url, headless=headless))
             try:
@@ -183,6 +187,11 @@ def _capture(
                     else:
                         raise TypeError(f"Unexpected Selenium event: {type(event).__name__}")
                     checkpoint("running")
+                    if progress:
+                        progress(f"清單擷取：{succeeded} 成功，{failed} 失敗", succeeded + failed,
+                                 metadata.expected_count)
+                    if cancel and cancel():
+                        raise KeyboardInterrupt
             finally:
                 close = getattr(events, "close", None)
                 if close is not None:
@@ -219,6 +228,7 @@ def enrich_snapshot(
     path: Path, *, places_path: Path = Path("places.json"),
     max_reviews: int = 70, language: str = "en",
     richDetail: bool = False,
+    allow_partial: bool = False, token: str | None = None, progress=None, cancel=None,
 ) -> dict[str, Any]:
     """Fetch distinct URLs, skipping cached details unless richDetail is true.
 
@@ -228,8 +238,14 @@ def enrich_snapshot(
     snapshot is not modified.
     """
     snapshot = read_json(path)
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("items"), list):
+        raise ValueError("Invalid snapshot.")
     if snapshot.get("status") != "completed" or snapshot.get("completed") is not True:
-        raise ValueError("Apify enrichment requires a completed snapshot.")
+        if not allow_partial or snapshot.get("status") not in {"running", "interrupted", "partial", "failed"}:
+            raise ValueError("Apify enrichment requires a completed snapshot.")
+    if any(not isinstance(item, dict) or not isinstance(item.get("googleMapsUrl"), str)
+           or not _valid_url(item["googleMapsUrl"]) for item in snapshot["items"]):
+        raise ValueError("Invalid snapshot item URL.")
     store = PlaceStore(places_path)
     if store.path == path.resolve():
         raise ValueError("The snapshot and place store must use separate paths.")
@@ -238,7 +254,12 @@ def enrich_snapshot(
     errors = []
     succeeded = 0
     skipped = 0
-    for url in urls:
+    for index, url in enumerate(urls):
+        if cancel and cancel():
+            return {"status": "interrupted", "succeeded": succeeded, "skipped": skipped,
+                    "failed": len(errors), "errors": errors}
+        if progress:
+            progress(f"Apify：第 {index + 1} / {len(urls)} 個地點", index, len(urls))
         try:
             if not richDetail:
                 place = store.lookup(url)
@@ -246,11 +267,17 @@ def enrich_snapshot(
                 if isinstance(details, dict) and details:
                     skipped += 1
                     continue
-            records = fetch_place_details([url], max_reviews=max_reviews, language=language)
+            records = fetch_place_details([url], max_reviews=max_reviews, language=language,
+                                          **({"token": token} if token is not None else {}))
             store.save_details(url, records)
         except Exception as error:
             errors.append({"googleMapsUrl": url, "message": str(error)})
         else:
             succeeded += 1
+    if progress:
+        progress("Apify 抓取結束", len(urls), len(urls))
+    if cancel and cancel():
+        return {"status": "interrupted", "succeeded": succeeded, "skipped": skipped,
+                "failed": len(errors), "errors": errors}
     return {"succeeded": succeeded, "skipped": skipped,
             "failed": len(errors), "errors": errors}

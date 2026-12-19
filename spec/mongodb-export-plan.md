@@ -7,7 +7,7 @@
 - 獨立 `export-mongo.py` 從本地 JSON 匯出一份完成清單與引用地點；export 不呼叫 Selenium 或 Apify。
 - `full_dump_place` 匯出全部本地地點及評論，不更新清單 collections。
 - `main.py capture/enrich/all --exportMongo` 在流程最後匯出。完成清單可匯出，即使 Apify 部分失敗；原爬取失敗退出碼不可被 DB 成功掩蓋。capture 未完成或 Ctrl+C 不自動匯出。
-- MongoDB 使用 `lists`、`places`、`reviews` 及每份清單自己的 `[list_id]` collection。只保留目前內容，不建立快照／詳情／評論編輯歷史。
+- MongoDB 使用 `lists`、`places`、`reviews` 及每份清單自己的 `[list_id]` collection。查詢使用目前發布的清單版本。完整清單 JSON 另存於 `list_snapshots` GridFS；詳情與評論只保留目前內容。
 - 納入爬取階段評論保存調整，所有已取得評論仍保存在既有 `places.json` 中，不新增 reviews.json。
 - places 一律不刪除；評論不因本次來源未出現而刪除。新版清單移除的成員直接從 `[list_id]` 刪除。
 

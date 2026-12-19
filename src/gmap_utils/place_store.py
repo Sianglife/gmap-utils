@@ -85,6 +85,12 @@ class PlaceStore:
             else:
                 store["listIds"].append(list_id)
 
+    def ensure_list(self, list_id: str) -> None:
+        """Register a list identity recovered from an explicitly selected snapshot."""
+        with self._edit() as store:
+            if list_id not in store["listIds"]:
+                store["listIds"].append(list_id)
+
     def lookup(self, url: str) -> dict[str, Any] | None:
         try:
             places = read_json(self.path)["places"]
