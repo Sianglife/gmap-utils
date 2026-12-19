@@ -232,3 +232,6 @@ list.json
 # Local configuration and atomic update files
 .env-tmp-*
 !.env.example
+
+* selenium cache
+se-metadata.json
