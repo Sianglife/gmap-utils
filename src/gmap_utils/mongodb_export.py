@@ -538,11 +538,15 @@ def get_list_items(db, list_id):
 def get_reviews(db, place_ref, *, offset=0, limit=70):
     if offset < 0 or limit <= 0:
         raise ValueError("Review offset must be nonnegative and limit must be positive.")
-    place = resolve_place(db, place_ref)
+    return read_place_reviews(db, resolve_place(db, place_ref), offset=offset, limit=limit)
+
+
+def read_place_reviews(db, place, *, offset=0, limit=None):
+    """Read reviews for the same place revision as the caller's details."""
     if place.get("reviewsCountStatus") != "current" or place.get("mergePending"):
         raise ValueError("Review export/count reconciliation is incomplete.")
     reviews = list(db.reviews.find({"placeRef": place["_id"], "canonical": True})
-                   .sort([("publishedAt", -1), ("reviewId", 1)]).skip(offset).limit(limit))
+                   .sort([("publishedAt", -1), ("reviewId", 1)]).skip(offset).limit(limit or 0))
     if db.places.find_one({"_id": place["_id"], "canonical": True,
                            "reviewsCountStatus": "current", "version": place["version"],
                            "reviewEpoch": place["reviewEpoch"]}) is None:

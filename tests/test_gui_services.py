@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stdout, redirect_stderr
 from dataclasses import replace
+from hashlib import sha256
 import io
 import json
 import os
@@ -15,13 +16,15 @@ from unittest.mock import patch
 
 import mongomock
 from bson import ObjectId
+from gridfs import GridFS
 from mongomock.gridfs import enable_gridfs_integration
 
 from gmap_utils.config import Settings, file_values, load_settings, save_settings
-from gmap_utils.mongodb_export import export_snapshot
+from gmap_utils.mongodb_export import export_snapshot, full_dump_place
 from gmap_utils.personal_list_crawler import enrich_snapshot
 from gmap_utils.place_store import read_json, write_json, PlaceStore
-from gmap_utils.query import list_catalog, list_places, filter_rows, place_details
+from gmap_utils.query import (list_catalog, list_places, filter_rows, place_details,
+                              read_list_place_store, read_list_snapshot)
 from gmap_utils.selenium_list_crawler import ListItem, ListMetadata
 from gmap_utils.services import TaskRequest, run_task
 from gmap_utils.task_manager import TaskManager
@@ -235,6 +238,8 @@ class ViewerIntegrationTests(unittest.TestCase):
         self.db = mongomock.MongoClient().test
         path = root/"places.json"
         snapshot = root/"list.json"
+        self.places_path = path
+        self.snapshot = snapshot
         store = PlaceStore(path)
         store.remember(A)
         store.remember(B)
@@ -260,6 +265,43 @@ class ViewerIntegrationTests(unittest.TestCase):
         self.assertEqual([row["name"] for row in filter_rows(rows, search="BRAV")], ["Bravo"])
         self.assertEqual(place_details(self.db, "a", limit=1)["reviews"][0]["data"]["text"], "Hi")
         self.assertEqual(place_details(self.db, rows[0]["placeRef"], offset=1)["reviews"], [])
+
+    def test_restore_reads_exact_archive_for_published_version(self):
+        self.assertEqual(read_list_snapshot(self.db, "l1"), self.snapshot.read_bytes())
+        files = GridFS(self.db, collection="list_snapshots")
+        original = files.find_one({"metadata.listId": "l1"})
+        other_content = b'{"listId":"l1"}'
+        files.put(other_content, metadata={**original.metadata, "sha256": sha256(other_content).hexdigest()})
+        files.delete(original._id)
+        with self.assertRaises(ValueError):
+            read_list_snapshot(self.db, "l1")
+
+    def test_selected_list_place_store_round_trips_all_reviews_and_aliases(self):
+        alias = "https://www.google.com/maps/place/a-alias"
+        unrelated = "https://www.google.com/maps/place/unrelated"
+        store = PlaceStore(self.places_path)
+        store.remember(unrelated)
+        store.save_details(alias, [{"placeId": "a", "title": "Bravo", "reviewsCount": 100,
+                                    "scrapedAt": "2026-01-03T00:00:00Z",
+                                    "reviews": [{"reviewId": f"new-{i}", "text": str(i)} for i in range(71)]}])
+        snapshot = read_json(self.snapshot)
+        snapshot.update(capturedAt="2026-01-03T00:00:00Z", succeeded_count=3)
+        snapshot["items"].append({"position": 3, "googleMapsUrl": alias})
+        write_json(self.snapshot, snapshot)
+        self.assertEqual(full_dump_place(self.places_path, db=self.db)["status"], "completed")
+        self.assertEqual(export_snapshot(self.snapshot, places_path=self.places_path, db=self.db)["status"], "completed")
+        data = read_list_place_store(self.db, "l1")
+        self.assertEqual(data["listIds"], ["l1"])
+        self.assertEqual(len(data["places"]), 2)
+        place = next(record for record in data["places"].values() if record["placeId"] == "a")
+        self.assertEqual(set(place["urls"]), {A, alias})
+        self.assertEqual(place["details"]["reviewsCount"], 100)
+        self.assertEqual(len(place["reviews"]), 72)
+        self.assertTrue(all(review["fetchedAt"] for review in place["reviews"]))
+        restored = self.places_path.with_name("restored-places.json")
+        write_json(restored, data)
+        self.assertEqual(PlaceStore(restored).lookup(alias), place)
+        self.assertEqual(export_snapshot(self.snapshot, places_path=restored, db=self.db)["status"], "completed")
 
     def test_cli_viewer_filters_and_detail_same_functions(self):
         from contextlib import contextmanager

@@ -12,21 +12,32 @@ from typing import Any
 from .review_data import accumulate, review_entries, timestamp
 
 
-def write_json(path: Path, data: Any) -> None:
+@contextmanager
+def _atomic_output(path: Path, *, mode: str, encoding: str | None = None):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=path.parent, delete=False
+        mode=mode, encoding=encoding, dir=path.parent, delete=False
     )
     temporary_path = Path(temporary.name)
     try:
         with temporary:
-            json.dump(data, temporary, ensure_ascii=False, indent=2, allow_nan=False)
-            temporary.write("\n")
+            yield temporary
             temporary.flush()
             os.fsync(temporary.fileno())
         temporary_path.replace(path)
     finally:
         temporary_path.unlink(missing_ok=True)
+
+
+def write_json(path: Path, data: Any) -> None:
+    with _atomic_output(path, mode="w", encoding="utf-8") as stream:
+        json.dump(data, stream, ensure_ascii=False, indent=2, allow_nan=False)
+        stream.write("\n")
+
+
+def write_bytes(path: Path, content: bytes) -> None:
+    with _atomic_output(path, mode="wb") as stream:
+        stream.write(content)
 
 
 @contextmanager

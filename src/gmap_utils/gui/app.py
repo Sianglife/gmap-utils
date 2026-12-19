@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Empty, Queue
+import re
 import sys
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
@@ -13,7 +14,9 @@ from urllib.parse import urlsplit
 from .styles import configure
 from .dialogs import ScrapeDialog, SettingsDialog
 from ..config import ENV_PATH, load_settings
-from ..query import connect, filter_rows, list_catalog, list_places, place_details
+from ..place_store import file_lock, write_bytes, write_json
+from ..query import (connect, filter_rows, list_catalog, list_places, place_details,
+                     read_list_place_store, read_list_snapshot)
 from ..services import TaskRequest, run_task
 from ..task_manager import TaskManager
 
@@ -39,6 +42,18 @@ WEEKDAY_ORDER = {
 
 def show_value(value):
     return "—" if value is None or value == "" else str(value)
+
+
+def list_snapshot_filename(name):
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(name)).strip().rstrip(" .")
+    if stem.lower().endswith(".json"):
+        stem = stem[:-5].rstrip(" .")
+    # Leave room for the extension within common filesystem component limits.
+    stem = stem.encode("utf-8")[:240].decode("utf-8", errors="ignore").rstrip(" .")
+    if re.fullmatch(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³]",
+                    stem.partition(".")[0].rstrip(), flags=re.IGNORECASE):
+        stem = "_" + stem
+    return f"{stem or 'list-snapshot'}.json"
 
 
 def weekday_order(day):
@@ -101,6 +116,7 @@ class App:
         self.all_rows = []
         self.visible_rows = {}
         self.selected_list = None
+        self.saving_list_file = False
         self.selected_row = None
         self.place_url = None
         self.offset = 0
@@ -125,7 +141,7 @@ class App:
         self.new_button.pack(side="right", padx=(8, 0))
         self.continue_button = ttk.Button(header, text="繼續抓取", command=lambda: self.open_scrape(True))
         self.continue_button.pack(side="right", padx=4)
-        self.export_button = ttk.Menubutton(header, text="匯出")
+        self.export_button = ttk.Menubutton(header, text="匯出至 MongoDB")
         menu = tk.Menu(self.export_button, tearoff=False)
         menu.add_command(label="匯出完整清單 JSON", command=self.export_snapshot)
         menu.add_command(label="匯出所有地點（不含清單）", command=self.export_all)
@@ -154,10 +170,16 @@ class App:
         top = ttk.Frame(center)
         top.pack(fill="x", pady=(0, 8))
         ttk.Button(top, text="☰", command=self.toggle_sidebar, width=3).pack(side="left", padx=(0, 8))
-        self.list_label = ttk.Label(top, text="地點列表", style="Heading.TLabel")
-        self.list_label.pack(side="left")
         self.count = ttk.Label(top, text="", style="Muted.TLabel")
         self.count.pack(side="right")
+        self.list_files = ttk.Menubutton(top, text="清單檔案", state="disabled")
+        list_menu = tk.Menu(self.list_files, tearoff=False)
+        list_menu.add_command(label="還原清單 JSON", command=lambda: self.save_list_file(restore=True))
+        list_menu.add_command(label="匯出 places.json", command=lambda: self.save_list_file(restore=False))
+        self.list_files.configure(menu=list_menu)
+        self.list_files.pack(side="right", padx=8)
+        self.list_label = ttk.Label(top, text="地點列表", style="Heading.TLabel", anchor="w")
+        self.list_label.pack(side="left", fill="x", expand=True)
         filters = ttk.Frame(center)
         filters.pack(fill="x", pady=(0, 10))
         self.search = tk.StringVar()
@@ -306,6 +328,7 @@ class App:
     def clear_list(self):
         self.generations["list"] = self.generations.get("list", 0) + 1
         self.selected_list = None
+        self.update_list_files_button()
         self.all_rows = []
         self.places.delete(*self.places.get_children())
         self.list_label.configure(text="地點列表")
@@ -317,6 +340,7 @@ class App:
         if not selected:
             return
         self.selected_list = selected[0]
+        self.update_list_files_button()
         values = self.catalog.item(selected[0], "values")
         self.list_label.configure(text=values[0])
         self.all_rows = []
@@ -487,6 +511,56 @@ class App:
         if messagebox.askyesno("匯出所有地點", "匯出本機所有地點及評論，不變更清單。是否繼續？", parent=self.root):
             self.try_start(TaskRequest("full_dump_place"))
 
+    def update_list_files_button(self):
+        enabled = self.selected_list is not None and not self.saving_list_file
+        self.list_files.configure(state="normal" if enabled else "disabled",
+                                  text="儲存中…" if self.saving_list_file else "清單檔案")
+
+    def save_list_file(self, *, restore):
+        list_id = self.selected_list
+        if list_id is None or self.saving_list_file:
+            return
+        title = "還原清單 JSON" if restore else "匯出 places.json"
+        filename = list_snapshot_filename(self.list_label.cget("text")) if restore else "list-places.json"
+        output = filedialog.asksaveasfilename(parent=self.root, title=title, initialfile=filename,
+                                              defaultextension=".json", filetypes=[("JSON", "*.json")])
+        if not output:
+            return
+        try:
+            settings = load_settings(self.env_path)
+            path = Path(output).resolve()
+            exists = path.exists()
+            is_shared_store = path == settings.places_path.resolve()
+            if is_shared_store and (restore or exists):
+                raise ValueError("請另選檔名，以保留共用 Places 檔案。")
+        except (OSError, ValueError) as error:
+            messagebox.showerror(title, str(error), parent=self.root)
+            return
+
+        read = read_list_snapshot if restore else read_list_place_store
+        write = write_bytes if restore else write_json
+
+        def operation():
+            with connect(settings) as db:
+                data = read(db, list_id)
+            with file_lock(path):
+                if not exists and path.exists():
+                    raise FileExistsError("檔案已在儲存期間建立，請選擇新檔名。")
+                write(path, data)
+
+        def done(_value, error):
+            self.saving_list_file = False
+            self.update_list_files_button()
+            if error:
+                messagebox.showerror(title, error, parent=self.root)
+            else:
+                self.append_log(f"已儲存 JSON：{path}")
+                messagebox.showinfo(title, f"已儲存到\n{path}", parent=self.root)
+
+        self.saving_list_file = True
+        self.update_list_files_button()
+        self.query("list-file", operation, done, settings=settings)
+
     def try_start(self, request):
         try:
             self.start_task(request, load_settings(self.env_path))
@@ -560,17 +634,25 @@ class App:
                     self.task_label.configure(text="任務失敗")
                 else:
                     label = {0: "任務完成", 130: "任務已取消"}.get(value.code, "任務未完整完成")
+                    enrichment = value.enrichment or {}
+                    failed = enrichment.get("failed", 0)
+                    succeeded = enrichment.get("succeeded", 0)
+                    apify_failed = value.code != 130 and (failed > 0 or enrichment.get("status") == "failed")
+                    if apify_failed:
+                        label = "Apify 補齊部分失敗" if succeeded else "Apify 補齊失敗"
                     self.task_label.configure(text=label)
                     self.append_log(label)
                     if value.path:
                         self.append_log(f"JSON：{value.path}")
-                    if value.enrichment:
-                        for error in value.enrichment.get("errors", []):
-                            self.append_log(str(error))
+                    apify_errors = enrichment.get("errors", [])
+                    for error in apify_errors:
+                        self.append_log(str(error))
                     if value.export:
                         for error in value.export.get("errors", []):
                             self.append_log(str(error))
                     if not self.closing:
+                        if apify_failed:
+                            self.show_enrichment_failure(label, enrichment)
                         self.refresh_catalog()
         if not self.task.running:
             self.cancel_button.configure(state="disabled")
@@ -581,6 +663,18 @@ class App:
                 self.root.destroy()
                 return
         self.root.after(100, self.poll)
+
+    def show_enrichment_failure(self, title, enrichment):
+        succeeded = enrichment.get("succeeded", 0)
+        failed = enrichment.get("failed", 0)
+        errors = enrichment.get("errors", [])
+        summary = f"成功 {succeeded} 個地點、略過 {enrichment.get('skipped', 0)} 個、失敗 {failed} 個。"
+        if errors and (reason := errors[0].get("message")):
+            reason = reason[:400] + ("…" if len(reason) > 400 else "")
+            summary += f"\n\n{reason}"
+        summary += "\n\n完整錯誤請見任務日誌。"
+        notify = messagebox.showwarning if succeeded else messagebox.showerror
+        notify(title, summary, parent=self.root)
 
     def close(self):
         if self.task.running:
