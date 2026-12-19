@@ -101,7 +101,7 @@ class App:
         self.all_rows = []
         self.visible_rows = {}
         self.selected_list = None
-        self.selected_place = None
+        self.selected_row = None
         self.place_url = None
         self.offset = 0
         self.sort = "position"
@@ -356,7 +356,6 @@ class App:
         rows = filter_rows(self.all_rows, status=status, search=self.search.get(),
                            sort=self.sort, descending=self.desc)
         self.visible_rows = {}
-        old = self.selected_place
         self.places.delete(*self.places.get_children())
         selected_iid = None
         for i, row in enumerate(rows):
@@ -366,7 +365,7 @@ class App:
                 show_value(row["position"]), row["name"], show_value(row["rating"]),
                 show_value(row["reviews"]), hours_text(row["openingHours"]).replace("\n", " · "),
                 STATUS[row["status"]]), tags=(row["status"],))
-            if row["placeRef"] == old:
+            if row is self.selected_row:
                 selected_iid = iid
         for column, title in COLUMNS.items():
             self.places.heading(column, text=title + (" ▼" if self.desc else " ▲") if column == self.sort else title)
@@ -378,7 +377,7 @@ class App:
 
     def clear_place(self):
         self.generations["place"] = self.generations.get("place", 0) + 1
-        self.selected_place = None
+        self.selected_row = None
         self.place_url = None
         self.place_title.configure(text="選取地點")
         self.link.configure(state="disabled")
@@ -393,7 +392,9 @@ class App:
         if not selection or selection[0] not in self.visible_rows:
             return
         row = self.visible_rows[selection[0]]
-        self.selected_place = row["placeRef"]
+        if row is self.selected_row:
+            return
+        self.selected_row = row
         self.place_url = row["url"]
         self.place_title.configure(text=row["name"])
         self.link.configure(state="normal" if self.place_url else "disabled")
@@ -402,9 +403,10 @@ class App:
         self.load_detail()
 
     def load_detail(self):
-        if not self.selected_place:
+        row = self.selected_row
+        if row is None:
             return
-        place_ref = self.selected_place
+        place_ref = row["placeRef"]
         offset = self.offset
         self.prev.configure(state="disabled")
         self.next.configure(state="disabled")
@@ -418,13 +420,14 @@ class App:
             with connect(settings) as db:
                 return place_details(db, place_ref, offset=offset, limit=PAGE_SIZE)
         def done(value, error):
+            if row is not self.selected_row or offset != self.offset:
+                return
             if error:
                 text_set(self.detail, f"查詢失敗：{error}")
                 text_set(self.review, error)
                 return
             place = value["place"]
             details = place.get("details") or {}
-            row = next((row for row in self.visible_rows.values() if row["placeRef"] == place_ref), {})
             result = ["基本資訊", f"地址：{show_value(details.get('address'))}",
                       f"電話：{show_value(details.get('phone') or details.get('phoneUnformatted'))}",
                       f"網站：{show_value(details.get('website'))}",

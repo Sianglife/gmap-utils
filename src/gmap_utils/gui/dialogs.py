@@ -74,6 +74,7 @@ class Advanced(ttk.Frame):
         self.max_reviews = tk.StringVar(value=raw["MAX_REVIEWS"])
         self.language = tk.StringVar(value=raw["APIFY_LANGUAGE"])
         self.places = tk.StringVar(value=raw["PLACES_PATH"])
+        self.initial_values = self.values()
         self.expanded = False
         self.toggle = ttk.Button(self, text="▶ 進階設定", command=self._toggle)
         self.toggle.grid(row=0, column=0, sticky="w")
@@ -100,7 +101,7 @@ class Advanced(ttk.Frame):
         else:
             self.fields.grid_remove()
 
-    def updates(self):
+    def values(self):
         return {
             "HEADLESS": str(self.headless.get()).lower(),
             "RICH_DETAIL": str(self.rich.get()).lower(),
@@ -108,6 +109,9 @@ class Advanced(ttk.Frame):
             "APIFY_LANGUAGE": self.language.get().strip(),
             "PLACES_PATH": self.places.get().strip(),
         }
+
+    def updates(self):
+        return {key: value for key, value in self.values().items() if value != self.initial_values[key]}
 
 
 class ScrapeDialog(Modal):
@@ -166,10 +170,12 @@ class ScrapeDialog(Modal):
             else:
                 request = TaskRequest("all" if enrich else "capture", list_url=source,
                                       output=output, list_id=self.list_id.get().strip() or None)
-            settings = save_settings(self.advanced.updates(), self.app.env_path)
+            updates = self.advanced.updates()
+            settings = load_settings(self.app.env_path, updates=updates)
             if enrich and settings.rich_detail:
                 if not messagebox.askyesno("確認強制更新", "會對所有地點重新呼叫 Apify，可能產生額外費用。繼續？", parent=self):
                     return
+            save_settings(updates, self.app.env_path)
             self.app.start_task(request, settings)
             self.destroy()
         except Exception as error:
@@ -184,6 +190,7 @@ class SettingsDialog(Modal):
         self.database = tk.StringVar(value=data["MONGODB_DATABASE"])
         self.token = tk.StringVar(value=data["APIFY_TOKEN"])
         self.auto_export = tk.BooleanVar(value=parse_bool(data["AUTO_EXPORT_MONGO"]))
+        self.initial_values = self.values()
         simple_field(self.body, 1, "MongoDB URI", self.uri, secret=True)
         simple_field(self.body, 2, "Database Name", self.database)
         simple_field(self.body, 3, "APIFY_TOKEN", self.token, secret=True)
@@ -198,16 +205,16 @@ class SettingsDialog(Modal):
         self.test.grid(row=7, column=0, columnspan=3, sticky="w", pady=8)
         self.button_row(8, "儲存設定", self.submit)
 
-    def updates(self):
+    def values(self):
         return {"MONGODB_URI": self.uri.get().strip(), "MONGODB_DATABASE": self.database.get().strip(),
                 "APIFY_TOKEN": self.token.get().strip(), "AUTO_EXPORT_MONGO": str(self.auto_export.get()).lower()}
 
+    def updates(self):
+        return {key: value for key, value in self.values().items() if value != self.initial_values[key]}
+
     def test_mongo(self):
-        from ..config import Settings
-        import os
         try:
-            values = {**file_values(self.app.env_path), **self.updates()}
-            settings = Settings.from_values({k: os.environ.get(k, v) for k, v in values.items()})
+            settings = load_settings(self.app.env_path, updates=self.updates())
             self.test.configure(state="disabled")
             def done(value, error):
                 if not self.winfo_exists():

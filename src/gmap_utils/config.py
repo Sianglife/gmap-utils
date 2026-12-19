@@ -1,11 +1,16 @@
 """Shared project-root .env configuration; process environment takes precedence."""
 
+from collections import ChainMap
 from dataclasses import dataclass, field
+from io import StringIO
 from pathlib import Path
 import os
 import tempfile
 
-from dotenv import dotenv_values, set_key
+from dotenv.main import with_warn_for_invalid_lines
+from dotenv.parser import parse_stream
+from dotenv.variables import parse_variables
+
 from .place_store import file_lock
 
 ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
@@ -15,6 +20,7 @@ DEFAULTS = {
     "AUTO_EXPORT_MONGO": "true", "HEADLESS": "false", "MAX_REVIEWS": "70",
     "APIFY_LANGUAGE": "en", "RICH_DETAIL": "false", "PLACES_PATH": "places.json",
 }
+LITERAL_SUFFIX = " # gmap-utils: literal"
 
 
 def parse_bool(value):
@@ -61,44 +67,97 @@ class Settings:
         return text
 
 
-def file_values(path=ENV_PATH):
-    raw = dotenv_values(path, encoding="utf-8-sig", interpolate=False) if path.exists() else {}
-    return {key: raw.get(key) if raw.get(key) is not None else default
+def _read_env(path):
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return ""
+
+
+def _file_values(content):
+    values = {}
+    # Match load_dotenv(override=False): earlier entries can be referenced, and
+    # process variables take precedence over those entries during expansion.
+    scope = ChainMap(dict(os.environ), values)
+    for binding in with_warn_for_invalid_lines(parse_stream(StringIO(content))):
+        if binding.key is None:
+            continue
+        value = binding.value
+        literal = binding.original.string.rstrip().endswith("'" + LITERAL_SUFFIX)
+        if value is not None and not literal:
+            value = "".join(part.resolve(scope) for part in parse_variables(value))
+        values[binding.key] = value
+    return {key: values[key] if values.get(key) is not None else default
             for key, default in DEFAULTS.items()}
 
 
-def load_settings(path=ENV_PATH):
-    values = file_values(path)
+def file_values(path=ENV_PATH):
+    return _file_values(_read_env(path))
+
+
+def _effective_settings(values):
     return Settings.from_values({key: os.environ.get(key, value) for key, value in values.items()})
+
+
+def load_settings(path=ENV_PATH, *, updates=None):
+    content = _read_env(path)
+    if updates:
+        content = _apply_updates(content, updates)
+    return _effective_settings(_file_values(content))
 
 
 def overridden_keys():
     return sorted(key for key in DEFAULTS if key in os.environ)
 
 
-def save_settings(updates, path=ENV_PATH):
-    """Atomically update recognized keys without replacing unknown .env entries."""
+def _apply_updates(content, updates):
     if not set(updates) <= DEFAULTS.keys():
         raise ValueError("未知的設定欄位。")
-    updates = {key: str(value) for key, value in updates.items()}
-    if any("\n" in value or "\r" in value for value in updates.values()):
-        raise ValueError("設定不得包含換行。")
+
+    entries = {}
+    for key, value in updates.items():
+        value = str(value)
+        if "\n" in value or "\r" in value:
+            raise ValueError("設定不得包含換行。")
+        escaped = value.replace("\\", "\\\\").replace("'", "\\'")
+        # python-dotenv normally expands references even inside single quotes.
+        suffix = LITERAL_SUFFIX if "${" in value else ""
+        entries[key] = f"{key}='{escaped}'{suffix}\n"
+
+    lines = []
+    replaced = set()
+    for binding in parse_stream(StringIO(content)):
+        original = binding.original.string
+        if binding.key in entries:
+            leading = original[:len(original) - len(original.lstrip())]
+            lines.append(leading + entries[binding.key])
+            replaced.add(binding.key)
+        else:
+            lines.append(original)
+    missing = [line for key, line in entries.items() if key not in replaced]
+    if missing and lines and not lines[-1].endswith("\n"):
+        lines.append("\n")
+    return "".join(lines + missing)
+
+
+def save_settings(updates, path=ENV_PATH):
+    """Atomically update recognized keys without replacing unknown .env entries."""
+    if not updates:
+        return load_settings(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with file_lock(path):
-        Settings.from_values({**file_values(path), **updates})
+        content = _apply_updates(_read_env(path), updates)
+        values = _file_values(content)
+        Settings.from_values(values)
+        settings = _effective_settings(values)
         fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=".env-tmp-")
         os.close(fd)
         temporary = Path(temp_name)
         try:
-            if path.exists():
-                temporary.write_text(path.read_text(encoding="utf-8-sig"), encoding="utf-8")
-            for key, value in updates.items():
-                # Serialize once because set_key's automatic escaping varies by version.
-                escaped = value.replace("\\", "\\\\").replace("'", "\\'")
-                set_key(str(temporary), key, f"'{escaped}'", quote_mode="never", encoding="utf-8")
+            temporary.write_text(content, encoding="utf-8")
             if os.name != "nt":
                 temporary.chmod(0o600)
             temporary.replace(path)
         finally:
             temporary.unlink(missing_ok=True)
-    return load_settings(path)
+    return settings

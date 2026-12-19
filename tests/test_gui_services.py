@@ -44,7 +44,7 @@ class SettingsTests(unittest.TestCase):
             self.assertFalse(load_settings(env).auto_export)
 
     def test_retains_other_environment_entries_and_round_trips_path(self):
-        with TemporaryDirectory() as folder, patch.dict(os.environ, {}, clear=True):
+        with TemporaryDirectory() as folder, patch.dict(os.environ, {"UNCHANGED": "expanded"}, clear=True):
             env = Path(folder) / ".env"
             env.write_text("# my comment\nOTHER=kept\n", encoding="utf-8-sig")
             path = r"\\server\shared\places.json"
@@ -53,6 +53,24 @@ class SettingsTests(unittest.TestCase):
             self.assertIn("# my comment\nOTHER=kept", env.read_text(encoding="utf-8"))
             self.assertEqual(file_values(env)["PLACES_PATH"], path)
             self.assertEqual(load_settings(env).token, token)
+
+    def test_existing_references_expand_with_process_environment_precedence(self):
+        with TemporaryDirectory() as folder, patch.dict(os.environ, {"MONGO_HOST": "process.example"}, clear=True):
+            env = Path(folder) / ".env"
+            env.write_text(
+                "MONGO_HOST=file.example\nMONGO_PORT=27018\n"
+                "MONGODB_URI='mongodb://${MONGO_HOST}:${MONGO_PORT}'\n"
+                "MONGODB_DATABASE=${DB_NAME:-maps}\n",
+                encoding="utf-8-sig",
+            )
+            settings = load_settings(env)
+            self.assertEqual(settings.uri, "mongodb://process.example:27018")
+            self.assertEqual(settings.database, "maps")
+            self.assertNotIn("MONGO_PORT", os.environ)
+            save_settings({"MAX_REVIEWS": "10"}, env)
+            self.assertIn("MONGODB_URI='mongodb://${MONGO_HOST}:${MONGO_PORT}'", env.read_text(encoding="utf-8"))
+            os.environ.pop("MONGO_HOST")
+            self.assertEqual(load_settings(env).uri, "mongodb://file.example:27018")
 
     def test_environment_override_and_reloading_after_save(self):
         with TemporaryDirectory() as folder, patch.dict(os.environ, {"MAX_REVIEWS": "11"}, clear=True):
