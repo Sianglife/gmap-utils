@@ -7,6 +7,13 @@ from urllib.parse import urlsplit
 
 from apify_client import ApifyClient
 
+APIFY_LANGUAGE_OPTIONS = ("zh-TW", "en")
+
+
+def normalize_language(language: str) -> str:
+    value = language.strip()
+    return next((option for option in APIFY_LANGUAGE_OPTIONS if option.casefold() == value.casefold()), value)
+
 
 class ObservedRecords(list):
     """A list with source observation metadata; raw actor records stay unchanged."""
@@ -69,7 +76,7 @@ def fetch_place_details(
             "skipClosedPlaces": False,
             "maxReviews": max_reviews,
             "reviewsSort": "newest",
-            "language": language.strip(),
+            "language": normalize_language(language),
         }
     )
     # Client v2 returns dictionaries; v3 returns typed response models.

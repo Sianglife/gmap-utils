@@ -1,10 +1,15 @@
 """Read-only MongoDB queries shared by the desktop viewer and CLI."""
 
 from contextlib import contextmanager
+from hashlib import sha256
+import json
+
 from bson import ObjectId
+from gridfs import GridFS
 from pymongo import MongoClient
 
-from .mongodb_export import get_list_items, get_reviews, resolve_place
+from .mongodb_export import get_list_items, get_reviews, read_place_reviews, resolve_place
+from .review_data import digest, timestamp
 
 FILTERS = ("all", "open", "temporarily-closed", "permanently-closed", "closed", "unknown")
 SORTS = ("position", "name", "rating", "reviews")
@@ -89,6 +94,58 @@ def list_places(db, list_id):
         place = resolve_place(db, item["placeRef"])
         rows.append(place_row(place, item))
     return rows
+
+
+def read_list_snapshot(db, list_id):
+    published = db.lists.find_one({"_id": list_id, "exportStatus": "completed"})
+    if published is None:
+        raise ValueError("找不到已發布的清單。")
+    if published.get("snapshotHash") and published.get("capturedAt"):
+        files = GridFS(db, collection="list_snapshots")
+        for archive in files.find({"metadata.listId": list_id,
+                                   "metadata.capturedAt": published["capturedAt"]}):
+            content = archive.read()
+            if sha256(content).hexdigest() != archive.metadata.get("sha256"):
+                continue
+            if digest(json.loads(content.decode("utf-8"))) == published["snapshotHash"]:
+                return content
+    raise ValueError("MongoDB 沒有這個已發布版本的原始清單 JSON。")
+
+
+def _place_store_record(db, place):
+    details = place.get("details")
+    if details is not None:
+        details = {**details, "reviewsCount": place.get("reviewsCount")}
+        scraped_at = timestamp(place.get("scrapedAt"))
+        if scraped_at is not None and timestamp(details.get("scrapedAt")) is None:
+            details["scrapedAt"] = scraped_at.isoformat()
+    reviews = []
+    for review in read_place_reviews(db, place):
+        fetched_at = timestamp(review.get("fetchedAt"))
+        reviews.append({"data": review["data"], "fetchedAt": fetched_at.isoformat() if fetched_at else None})
+    return {"urls": list(place.get("urls") or []), "placeId": place.get("placeId"),
+            "details": details, "reviews": reviews}
+
+
+def read_list_place_store(db, list_id):
+    records = {}
+    for item in get_list_items(db, list_id):
+        place = resolve_place(db, item["placeRef"])
+        if place["_id"] not in records:
+            records[place["_id"]] = _place_store_record(db, place)
+        urls = records[place["_id"]]["urls"]
+        url = item.get("googleMapsUrl")
+        if url and url not in urls:
+            urls.append(url)
+    places = {}
+    used_urls = set()
+    for record in records.values():
+        urls = record["urls"]
+        if not urls or used_urls.intersection(urls):
+            raise ValueError("清單含缺少網址或網址重疊的地點，無法儲存 places.json。")
+        used_urls.update(urls)
+        places[urls[0]] = record
+    return {"listIds": [list_id], "places": places}
 
 
 def place_details(db, identifier, *, offset=0, limit=70):

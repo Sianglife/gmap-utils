@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
 
+from ..apify_details import APIFY_LANGUAGE_OPTIONS, normalize_language
 from ..config import file_values, load_settings, overridden_keys, save_settings, parse_bool
 from ..query import test_connection
 from ..services import TaskRequest, load_source
@@ -72,7 +73,7 @@ class Advanced(ttk.Frame):
         self.headless = tk.BooleanVar(value=parse_bool(raw["HEADLESS"]))
         self.rich = tk.BooleanVar(value=parse_bool(raw["RICH_DETAIL"]))
         self.max_reviews = tk.StringVar(value=raw["MAX_REVIEWS"])
-        self.language = tk.StringVar(value=raw["APIFY_LANGUAGE"])
+        self.language = tk.StringVar(value=normalize_language(raw["APIFY_LANGUAGE"]))
         self.places = tk.StringVar(value=raw["PLACES_PATH"])
         self.initial_values = self.values()
         self.expanded = False
@@ -85,7 +86,10 @@ class Advanced(ttk.Frame):
         ttk.Checkbutton(self.fields, text="強制更新 Apify 詳情（可能增加費用）",
                         variable=self.rich).grid(row=1, column=0, columnspan=3, sticky="w")
         simple_field(self.fields, 2, "最大評論數", self.max_reviews)
-        simple_field(self.fields, 3, "Apify 資料語言", self.language)
+        ttk.Label(self.fields, text="Apify 資料語言").grid(row=3, column=0, sticky="w", pady=8)
+        self.language_select = ttk.Combobox(self.fields, textvariable=self.language,
+                                           values=APIFY_LANGUAGE_OPTIONS, state="readonly")
+        self.language_select.grid(row=3, column=1, sticky="ew", padx=8)
         path_field(self.fields, 4, "共用 Places 檔案", self.places, save=True)
         overridden = [key for key in overridden_keys()
                       if key in {"HEADLESS", "RICH_DETAIL", "MAX_REVIEWS", "APIFY_LANGUAGE", "PLACES_PATH"}]

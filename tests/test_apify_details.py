@@ -28,7 +28,7 @@ class FetchPlaceDetailsTests(unittest.TestCase):
         ]
         self.client.dataset.return_value.iterate_items.return_value = iter(records)
         with patch.dict(os.environ, {"APIFY_TOKEN": "env-token"}):
-            result = fetch_place_details([self.url, self.url], language="zh-TW")
+            result = fetch_place_details([self.url, self.url], language="zh-tw")
         self.assertEqual(result, records)
         self.client_class.assert_called_once_with(token="env-token")
         self.client.actor.assert_called_once_with("compass/crawler-google-places")
